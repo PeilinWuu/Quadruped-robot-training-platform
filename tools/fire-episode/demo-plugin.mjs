@@ -1,0 +1,106 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {randomUUID} from 'node:crypto';
+import {ModelGateway,hash} from './model-gateway.mjs';
+import {CandidateGateway} from './candidate-gateway.mjs';
+import {VisualGateway} from './visual-gateway.mjs';
+import {VisualGeometry} from './visual-geometry.mjs';
+import {replayVisual} from './visual-episode.mjs';
+import {replayCandidates} from './candidate-episode.mjs';
+import {Navigation,replay} from './episode-v2.mjs';
+import {compareReplayState} from './thermal-lab-server.mjs';
+import {replayThermal} from './episode-v3-thermal.mjs';
+import {LocalVisionWorker} from './local-perception.mjs';
+const root=fileURLToPath(new URL('../../',import.meta.url)),dir=path.join(root,'tools/fire-episode');
+const out=path.join(root,'outputs/fire_app_demo');
+const sourceNames=['candidate-planner.mjs','candidate-episode.mjs','candidate-protocol.mjs','candidate-policy.mjs','candidate-gateway.mjs','candidate-prompt.txt','prepare_candidates.py','demo-viewer.mjs','demo-orbit.mjs','demo.html','demo.css','demo-plugin.mjs','episode-v1.mjs','episode-v2.mjs',
+  'episode-v3-thermal.mjs','protocol.mjs','suite.mjs','suite-manifest.json','policy-v2.mjs','observer.mjs','observer.css',
+  'volume.mjs','stove-anomaly.mjs','model-gateway.mjs','model-prompt.txt','model-config.json'];
+sourceNames.unshift('local-task-runtime.mjs','visual-geometry.mjs','visual-episode.mjs','visual-protocol.mjs','visual-gateway.mjs','visual-prompt.txt','prepare_visual_geometry.py',
+  'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs');
+let depthGeometryCache;
+function loadDepthGeometry(){
+ if(!depthGeometryCache){const bytes=fs.readFileSync(path.join(out,'visual-geometry.bin')),meta=JSON.parse(fs.readFileSync(path.join(out,'visual-geometry.json')));if(hash(bytes)!==meta.sha256)throw Error('visual geometry checksum mismatch');depthGeometryCache=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),meta);}
+ return depthGeometryCache;
+}
+function assets(){
+  const map=new Map([['/fire-demo-data/candidate-geometry.json',path.join(out,'candidate-geometry.json')],['/fire-demo-data/navigation.json',path.join(root,'outputs/fire_episode_v1/navigation.json')],
+    ['/fire-demo-apartment/Qiju80_Flat_v04.glb',path.join(root,'outputs/home_flat_model_v04/Qiju80_Flat_v04.glb')]]);
+  const volume=path.join(root,'outputs/fire_episode_v1/volume');
+  const meta=JSON.parse(fs.readFileSync(path.join(volume,'metadata.json'),'utf8'));
+  for(const name of ['metadata.json',...meta.frames.map(f=>f.file)]){
+    if(path.basename(name)!==name)throw Error('unsafe volume asset');map.set('/fire-demo-data/volume/'+name,path.join(volume,name));
+  }
+  for(const name of ['visual-geometry.bin','visual-geometry.json'])map.set('/fire-demo-data/'+name,path.join(out,name));
+  return map;
+}
+export function demoMiddleware({gateway:providedGateway,candidateGateway:providedCandidateGateway,visualGateway:providedVisualGateway,localVision:providedLocalVision}={}) {
+  const config={...JSON.parse(fs.readFileSync(path.join(dir,'model-config.json'),'utf8')),
+    ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8'))};
+  const gateway=providedGateway??new ModelGateway({config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'model_calls')});
+  const nav=new Navigation(JSON.parse(fs.readFileSync(path.join(root,'outputs/fire_episode_v1/navigation.json'),'utf8')));
+  const geometry=JSON.parse(fs.readFileSync(path.join(out,'candidate-geometry.json'),'utf8'));
+  const candidateGateway=providedCandidateGateway??new CandidateGateway({nav,geometry,config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'candidate_model_calls')});
+  const visualGateway=providedVisualGateway??new VisualGateway({config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'visual_model_calls')});
+  const localVision=providedLocalVision??new LocalVisionWorker();
+  const files=assets();
+  const handler=async(req,res,next)=>{
+    const pathname=(req.url??'').split('?')[0];
+    try{
+      if(files.has(pathname)){
+        const file=files.get(pathname);res.setHeader('Content-Length',fs.statSync(file).size);
+        res.setHeader('Content-Type',file.endsWith('.json')?'application/json':'application/octet-stream');fs.createReadStream(file).pipe(res);return;
+      }
+      if(!pathname.startsWith('/fire-demo-api/'))return next();
+      const host=req.headers.host,allowed=['localhost:5173','127.0.0.1:5173','localhost:4173','127.0.0.1:4173'];
+      if(!allowed.includes(host)||req.headers.origin&&req.headers.origin!==`http://${host}`){res.writeHead(403);res.end('same local origin required');return;}
+      const send=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
+      // Read the demo-only model override per request so changing it applies without restarting Vite.
+      const demoModel=JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')).model;
+      for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway.config){modelGateway.config.model=demoModel;if('configSha256'in modelGateway)modelGateway.configSha256=hash(JSON.stringify(modelGateway.config));}
+      if(pathname==='/fire-demo-api/local-perception-info'&&req.method==='GET')return send(localVision.info());
+      if(pathname==='/fire-demo-api/model-info'&&req.method==='GET'){const mode=new URL(req.url,'http://localhost').searchParams.get('navigation');return send((mode==='visual'?visualGateway:mode==='dynamic'?candidateGateway:gateway).info());}
+      if(req.method!=='POST'){res.writeHead(405);res.end();return;}
+      if(!req.headers['content-type']?.startsWith('application/json'))throw Error('JSON required');
+      const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>96*1024*1024)throw Error('payload too large');chunks.push(c);}
+      const body=JSON.parse(Buffer.concat(chunks));
+      if(pathname==='/fire-demo-api/local-perception'){
+        if(!body||typeof body!=='object'||!['fixed-rgb','robot-rgb'].includes(body.sensorId)||
+          typeof body.episodeId!=='string'||body.episodeId.length>160||typeof body.observationId!=='string'||body.observationId.length>200||
+          !Number.isInteger(body.captureTick)||body.captureTick<0||!Number.isFinite(body.simTime)||
+          typeof body.image!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(body.image))throw Error('invalid local RGB observation');
+        const result=await localVision.infer(body.image);
+        return send({episodeId:body.episodeId,observationId:body.observationId,captureTick:body.captureTick,simTime:body.simTime,
+          sensorId:body.sensorId,source:'actual-local-model-inference',...result});
+      }
+      const activeGateway=body.protocol==='fire-policy-visual-v1'?visualGateway:body.protocol==='fire-policy-candidates-v1'?candidateGateway:gateway;
+      if(pathname==='/fire-demo-api/model-inspect')return send(activeGateway.inspect(body));
+      if(pathname==='/fire-demo-api/model-decide')return send(await activeGateway.decide(body));
+      if(pathname==='/fire-demo-api/save-run'){
+        if(body.demoVersion!=='fire-app-demo-v1'||!['fire-episode-v2','fire-episode-v3-thermal-prototype','fire-episode-candidates-v1','fire-episode-visual-v1'].includes(body.schema))throw Error('invalid demo log');
+        const restored=body.schema==='fire-episode-visual-v1'?replayVisual(body,nav,geometry,loadDepthGeometry()):body.schema==='fire-episode-candidates-v1'?replayCandidates(body,nav,geometry):(body.schema==='fire-episode-v2'?replay:replayThermal)(body,nav);
+        body.replayComparison=compareReplayState(restored.state(),body.final);
+        const runDir=path.join(out,'runs',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));fs.mkdirSync(path.join(runDir,'source'),{recursive:true});
+        body.implementation={};for(const name of sourceNames){const bytes=fs.readFileSync(path.join(dir,name));body.implementation[name]=hash(bytes);fs.writeFileSync(path.join(runDir,'source',name),bytes);}
+        for(let i=0;i<body.observations.length;i++){
+          const p=body.observations[i];if(!p.valid)continue;
+          if(typeof p.image!=='string'||!p.image.startsWith('data:image/png;base64,'))throw Error('inline PNG required');
+          const bytes=Buffer.from(p.image.slice(22),'base64'),file=`sensor-${String(i).padStart(3,'0')}.png`;fs.writeFileSync(path.join(runDir,file),bytes);p.image={file,sha256:hash(bytes),bytes:bytes.length};
+        }
+        body.scope='Interactive application demo; separate from frozen V2 benchmark. Spectator images never enter policy input.';
+        fs.writeFileSync(path.join(runDir,'episode.json'),JSON.stringify(body,null,2));return send({path:runDir,observations:body.observations.length});
+      }
+      res.writeHead(404);res.end();
+    }catch(e){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}
+  };
+  handler.close=()=>localVision.close();
+  return handler;
+}
+export function fireDemoPlugin(){
+  let buildOut;
+  return {name:'fire-episode-app-demo',configResolved(config){buildOut=config.build.outDir;},
+    configureServer(server){const middleware=demoMiddleware();server.middlewares.use(middleware);server.httpServer?.once('close',()=>middleware.close());},
+    configurePreviewServer(server){const middleware=demoMiddleware();server.middlewares.use(middleware);server.httpServer?.once('close',()=>middleware.close());},
+    closeBundle(){for(const [url,source]of assets()){const target=path.resolve(root,buildOut,url.slice(1));fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(source,target);}}};
+}

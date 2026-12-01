@@ -2,32 +2,36 @@ export type Triple = [number, number, number]
 export interface ThermalGrid {
   dimensions: Triple; lower: Triple; extent: Triple
   current: Uint8Array; next: Uint8Array; alpha: number; stride: number; channel: number
+  layout?: 'zyx'; cellCentres?: boolean
 }
 export interface ThermalTrack { gas: ThermalGrid; solid: ThermalGrid; offset: number }
 export interface ThermalInput {
   width: number; height: number; depth: Float32Array; cameraWorld: number[]; projection: number[]
   tracks: ThermalTrack[]; sequence: number; timestampMs: number
+  worldYUp?: boolean; sourceLabel?: string; playbackSeconds?: number
 }
 export interface ThermalFrame {
   width: number; height: number; values: Float32Array; valid: Uint8Array
   sequence: number; timestampMs: number; renderMs: number
+  sourceLabel?: string; playbackSeconds?: number
 }
 
 // Match the fire atlas's (dimensions - 1) filtered coordinate convention.
 export function sampleHeat(grid: ThermalGrid, x: number, y: number, z: number): number {
-  const uv = [(x-grid.lower[0])/grid.extent[0], (y-grid.lower[1])/grid.extent[1], (z-grid.lower[2])/grid.extent[2]]
-  if (uv.some(v => v < 0 || v > 1)) return 0
+  const u=(x-grid.lower[0])/grid.extent[0],v=(y-grid.lower[1])/grid.extent[1],w=(z-grid.lower[2])/grid.extent[2]
+  if(u<0||u>1||v<0||v>1||w<0||w>1)return 0
   const [nx, ny, nz] = grid.dimensions
-  const px=uv[0]*(nx-1), py=uv[1]*(ny-1), pz=uv[2]*(nz-1)
+  const px=grid.cellCentres?Math.max(0,Math.min(nx-1,u*nx-.5)):u*(nx-1)
+  const py=grid.cellCentres?Math.max(0,Math.min(ny-1,v*ny-.5)):v*(ny-1)
+  const pz=grid.cellCentres?Math.max(0,Math.min(nz-1,w*nz-.5)):w*(nz-1)
   const ix=Math.floor(px), iy=Math.floor(py), iz=Math.floor(pz)
   const fx=px-ix, fy=py-iy, fz=pz-iz
-  let result=0
-  for(let a=0;a<2;a++) for(let b=0;b<2;b++) for(let c=0;c<2;c++) {
-    const i=((Math.min(ix+a,nx-1)*ny+Math.min(iy+b,ny-1))*nz+Math.min(iz+c,nz-1))*grid.stride+grid.channel
-    const weight=(a?fx:1-fx)*(b?fy:1-fy)*(c?fz:1-fz)
-    result+=((1-grid.alpha)*grid.current[i]+grid.alpha*grid.next[i])*weight/255
-  }
-  return result
+  const sx=grid.layout==='zyx'?grid.stride:ny*nz*grid.stride,sy=(grid.layout==='zyx'?nx:nz)*grid.stride,sz=grid.layout==='zyx'?nx*ny*grid.stride:grid.stride
+  const i=ix*sx+iy*sy+iz*sz+grid.channel,dx=ix<nx-1?sx:0,dy=iy<ny-1?sy:0,dz=iz<nz-1?sz:0
+  const value=(i:number)=>grid.current[i]+grid.alpha*(grid.next[i]-grid.current[i])
+  const a=value(i)*(1-fx)+value(i+dx)*fx,b=value(i+dy)*(1-fx)+value(i+dy+dx)*fx
+  const c=value(i+dz)*(1-fx)+value(i+dz+dx)*fx,d=value(i+dz+dy)*(1-fx)+value(i+dz+dy+dx)*fx
+  return ((a*(1-fy)+b*fy)*(1-fz)+(c*(1-fy)+d*fy)*fz)/255
 }
 
 export function rayBox(origin: Triple, ray: Triple, lower: Triple, extent: Triple): [number, number] | null {
@@ -43,12 +47,13 @@ export function rayBox(origin: Triple, ray: Triple, lower: Triple, extent: Tripl
 export function renderThermal(input: ThermalInput): ThermalFrame {
   const start=performance.now(), {width,height,depth,tracks,cameraWorld:m,projection:p}=input
   const values=new Float32Array(width*height), valid=new Uint8Array(width*height)
-  const origin: Triple=[m[12],-m[14],m[13]]
+  const origin: Triple=input.worldYUp?[m[12],m[13],m[14]]:[m[12],-m[14],m[13]]
   for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
     const index=y*width+x, surface=depth[index]
     // Parameter t is camera-forward distance, matching GS depth (not ray length).
     const cx=(2*(x+.5)/width-1)/p[0], cy=(1-2*(y+.5)/height)/p[5]
-    const ray: Triple=[m[0]*cx+m[4]*cy-m[8], -(m[2]*cx+m[6]*cy-m[10]), m[1]*cx+m[5]*cy-m[9]]
+    const dx=m[0]*cx+m[4]*cy-m[8],dy=m[1]*cx+m[5]*cy-m[9],dz=m[2]*cx+m[6]*cy-m[10]
+    const ray: Triple=input.worldYUp?[dx,dy,dz]:[dx,-dz,dy]
     let background=.08
     if(surface>0) {
       const sx=origin[0]+ray[0]*surface, sy=origin[1]+ray[1]*surface, sz=origin[2]+ray[2]*surface
@@ -66,7 +71,8 @@ export function renderThermal(input: ThermalInput): ThermalFrame {
     exit=Math.min(exit,surface-.012)
     let transmission=1, emission=0
     if(exit>entry) {
-      const length=Math.hypot(...ray), steps=Math.min(192,Math.max(1,Math.ceil((exit-entry)*length/.065)))
+      const length=Math.hypot(...ray), spacing=input.worldYUp?.12:.065
+      const steps=Math.min(192,Math.max(1,Math.ceil((exit-entry)*length/spacing)))
       const dt=(exit-entry)/steps, ds=dt*length
       for(let s=0;s<steps;s++) {
         const t=entry+(s+.5)*dt
@@ -85,7 +91,7 @@ export function renderThermal(input: ThermalInput): ThermalFrame {
     // Relative radiance proxy, not a calibrated spectral sensor or Celsius.
     values[index]=(emission+transmission*background**4)**.25
   }
-  return {width,height,values,valid,sequence:input.sequence,timestampMs:input.timestampMs,renderMs:performance.now()-start}
+  return {width,height,values,valid,sequence:input.sequence,timestampMs:input.timestampMs,renderMs:performance.now()-start,sourceLabel:input.sourceLabel,playbackSeconds:input.playbackSeconds}
 }
 
 export function thermalColor(value: number, palette: 'iron'|'white'|'black'): Triple {

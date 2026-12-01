@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Go2 · Mesh 碰撞测试回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1520;color:#e6edf5;font:15px system-ui,"Microsoft YaHei",sans-serif}header{padding:20px 24px;border-bottom:1px solid #344355}h1{font-size:23px;margin:0 0 7px}p{line-height:1.6;margin:8px 0}main{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 110px)}aside{padding:20px;overflow:auto;background:#142031}label{display:block;margin:16px 0 7px}select,button,input{font:inherit}select,button{background:#24364c;border:1px solid #59718e;color:white;padding:10px;border-radius:6px}select{width:100%}button{cursor:pointer;margin:8px 5px 8px 0}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #5fbbff}input[type=range]{width:100%}.muted{color:#aebed0;font-size:13px}.badge{padding:10px;background:#223750;border-left:4px solid #5fbbff;margin:12px 0}#stage{position:relative;min-width:0;overflow:hidden}canvas{width:100%;height:100%;display:block}#loading{position:absolute;inset:0;display:grid;place-items:center;background:#0d1520e6}#legend{position:absolute;left:18px;bottom:18px;background:#142031e8;padding:12px;border-radius:8px;pointer-events:none}a{color:#85cbff}#routeInfo{overflow-wrap:anywhere} @media(max-width:800px){main{grid-template-columns:1fr;height:auto}#stage{height:65vh}}
+</style></head><body>
+<header><h1>Go2 · Mesh 碰撞测试回放</h1><div class="muted">office_01 · 使用已保存的完整包络碰撞结果 · 离线几何测试，非实时物理仿真</div></header>
+<main><aside>
+<label for="version">Mesh 版本</label><select id="version"><option value="v5-floor">V5 floor refinement</option><option value="v4-median">V4 候选 · GauStudio 中值深度适配</option><option value="v3-dense">V3 全场景 · 高精度主资产</option><option value="v3-light">V3 全场景 · 保留小片轻量版</option><option value="baseline">原版 · 3 cm</option><option value="coverage">补视角 · 3 cm · 删除小片</option><option value="coverage-preserve">补视角 · 3 cm · 保留小片</option><option value="fine">细网格候选 · 2 cm</option><option value="expected-depth">期望深度候选 · 3 cm</option></select>
+<label for="route">选择测试路线</label><select id="route" disabled></select>
+<label for="mode">场景显示</label><select id="mode"><option value="gs">GS 原场景</option><option value="mesh">提取的 Mesh</option><option value="both">GS + 半透明 Mesh</option></select>
+<label><input id="showRobot" type="checkbox" checked> 显示 Go2 官方模型</label><label><input id="showEnvelope" type="checkbox" checked> 显示碰撞包络</label><p id="robotInfo" class="muted"></p>
+<label for="progress">计划移动进度</label><input id="progress" type="range" min="0" max="1" value="0" step=".001">
+<button id="play">播放</button><button id="reset">回到起点</button><button id="focus">定位到路线</button>
+<div id="result" class="badge">正在加载测试结果…</div><p id="routeInfo"></p>
+<p class="muted">Go2 与包络在首次碰撞处停止；白色线框显示计划位置。起点已经相交的路线会直接标出，不能算作有效通行测试。</p>
+<p class="muted">包络：0.76 × 0.36 米；障碍检查高度：0.05–0.55 米。地面支撑另测。场景尺度沿用现有约定。Go2 保持站姿平移，使用包络判定，不是机身、腿部逐部件碰撞或行走动力学。</p>
+<p class="muted">拖动场景可旋转，滚轮缩放。碰撞包络以透视叠加显示，便于查看，不代表遮挡关系。此页面不会修改原 GS、Mesh 或应用里的碰撞设置。</p>
+<p><a href="/tmp/gs-mesh-validation/office_01/collision-audit/index.html" target="_blank">打开完整报告与问题截图</a></p>
+</aside><section id="stage"><canvas></canvas><div id="loading">正在加载 GS 和 Mesh…</div><div id="legend">蓝色：尚未碰撞　橙色：已拦截　紫色：起点相交<br>白色虚线：计划路线　黄色点：首次相交区域</div></section></main>
+<script type="module">
+import {Asset,Color,Entity,Layer,StandardMaterial,BLEND_NORMAL,BLEND_NONE,CULLFACE_NONE,Vec3} from 'playcanvas';
+import {PlayCanvasGsRuntime} from '/src/features/gaussian-viewer/renderer/PlayCanvasGsRuntime.ts';
+import {createReviewGo2} from './go2-review-model.ts';
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),stage=$('stage');
+const versions=['baseline','coverage','coverage-preserve','fine','expected-depth','v3-dense','v3-light','v4-median','v5-floor'];
+const requested=new URLSearchParams(location.search).get('version');
+const version=versions.includes(requested)?requested:'v5-floor';
+const base=version==='v5-floor'?'/data/gs-mesh/office_01-v5/floor/':version==='v4-median'?'/data/gs-mesh/office_01-v4/median/':version.startsWith('v3-')?`/data/gs-mesh/office_01-v3/${version==='v3-dense'?'dense':'light'}/`:version==='baseline'?'/tmp/gs-mesh-validation/office_01/':`/tmp/gs-mesh-validation/office_01-v2/${version}/`;
+$('version').value=version;
+$('version').addEventListener('change',()=>{const url=new URL(location.href);url.searchParams.set('version',$('version').value);location.href=url.href});
+if(version!=='baseline'){const link=document.querySelector('aside a');link.href=version==='v5-floor'?'/data/gs-mesh/office_01-v5/index.html':version==='v4-median'?'/data/gs-mesh/office_01-v4/index.html':version.startsWith('v3-')?'/data/gs-mesh/office_01-v3/index.html':'/tmp/gs-mesh-validation/office_01-v2/index.html';link.textContent='打开版本对比报告'}
+window.reviewVersion=version;
+let runtime,meshEntity,report,selected,playing=false,last=0;
+try{
+report=await (await fetch(base+'collision-audit/report.json')).json();
+runtime=new PlayCanvasGsRuntime({canvas,onStatusChange:s=>{window.statusData=s}});window.runtime=runtime;
+const resize=()=>runtime.resize(stage.clientWidth,stage.clientHeight,1);new ResizeObserver(resize).observe(stage);resize();runtime.start();
+await runtime.loadScene({kind:'dev-public-url',url:'/gs/local/collision-review.sog',displayName:'office_01'});
+runtime.setRobotVisible(false);runtime.setDepthCaptureEnabled(false);
+const app=runtime.app;
+$('loading').textContent='正在加载 Go2 官方模型…';
+const go2=await createReviewGo2(app);window.reviewGo2=go2;
+$('robotInfo').textContent=`Go2 模型 1:1 · 站姿长 / 高 / 宽：${go2.dimensions.map(v=>v.toFixed(3)).join(' / ')} 米。足底对齐名义地面 y=0。`;
+$('showRobot').addEventListener('change',()=>{go2.root.enabled=$('showRobot').checked});
+$('loading').textContent='正在加载场景 Mesh…';
+app.scene.ambientLight=new Color(.45,.45,.45);
+for(const [name,angles,intensity]of[['Key',[-45,-30,0],1.1],['Fill',[-35,145,0],.65]]){const light=new Entity(name);light.addComponent('light',{type:'directional',color:new Color(1,1,1),intensity,castShadows:false});light.setEulerAngles(...angles);app.root.addChild(light)}
+const debugLayer=new Layer({name:'Collision audit overlay'});app.scene.layers.pushTransparent(debugLayer);runtime.cameraEntity.camera.layers=[...runtime.cameraEntity.camera.layers,debugLayer.id];
+const asset=new Asset('extracted room mesh','container',{url:base+'room_mesh.glb'});
+await new Promise((resolve,reject)=>{asset.ready(resolve);asset.on('error',reject);app.assets.add(asset);app.assets.load(asset)});
+meshEntity=asset.resource.instantiateRenderEntity();app.root.addChild(meshEntity);meshEntity.enabled=false;
+const meshMaterials=new Set(meshEntity.findComponents('render').flatMap(r=>r.meshInstances.map(mi=>mi.material)));
+function applyMode(){
+ const mode=$('mode').value;runtime.sceneEntity.enabled=mode!=='mesh';meshEntity.enabled=mode!=='gs';
+ for(const material of meshMaterials){material.opacity=mode==='both'?.3:1;material.blendType=mode==='both'?BLEND_NORMAL:BLEND_NONE;material.depthWrite=mode!=='both';material.update()}
+}
+$('mode').addEventListener('change',applyMode);
+const material=new StandardMaterial();material.diffuse=new Color(.1,.6,1);material.emissive=new Color(.1,.6,1);material.opacity=.12;material.blendType=BLEND_NORMAL;material.depthWrite=false;material.depthTest=false;material.cull=CULLFACE_NONE;material.update();
+const body=new Entity('Robot collision envelope');body.addComponent('render',{type:'box',material,layers:[debugLayer.id]});body.setLocalScale(.76,.50,.36);app.root.addChild(body);
+$('showEnvelope').addEventListener('change',()=>{body.enabled=$('showEnvelope').checked});
+const contactMaterial=new StandardMaterial();contactMaterial.diffuse=new Color(1,.8,0);contactMaterial.emissive=new Color(1,.6,0);contactMaterial.blendType=BLEND_NORMAL;contactMaterial.depthTest=false;contactMaterial.update();
+const contact=new Entity('First intersection');contact.addComponent('render',{type:'sphere',material:contactMaterial,layers:[debugLayer.id]});contact.setLocalScale(.07,.07,.07);app.root.addChild(contact);
+const labels={clear:'未与 Mesh 相交',blocked:'移动途中被 Mesh 拦截',initial_overlap:'起点已与 Mesh 相交'};
+for(const [i,r]of report.routes.entries()){const option=document.createElement('option');option.value=i;option.textContent=`${r.id} · ${labels[r.status]}`;$('route').append(option)}
+$('route').disabled=false;
+function focus(){const a=selected.start,dx=Math.cos(selected.yaw),dz=Math.sin(selected.yaw);const centre=new Vec3(a[0]+dx*.8,.3,a[1]+dz*.8);runtime.cameraEntity.camera.fov=70;runtime.cameraController.framePose(new Vec3(a[0]-dx*1.1-dz*.7,1.5,a[1]-dz*1.1+dx*.7),centre)}
+function choose(){selected=report.routes[Number($('route').value)];$('progress').value=0;playing=false;$('play').textContent='播放';$('result').textContent=labels[selected.status];$('routeInfo').textContent=`路线 ${selected.id}，长度 ${selected.length.toFixed(2)} 米。${selected.status==='blocked'?`首次接触约在 ${(selected.contact_fraction*selected.length).toFixed(3)} 米处。`:''}`;focus()}
+$('route').addEventListener('change',choose);$('focus').addEventListener('click',focus);$('reset').addEventListener('click',()=>{$('progress').value=0;playing=false;$('play').textContent='播放'});$('play').addEventListener('click',()=>{playing=!playing;if(playing&&Number($('progress').value)>=1)$('progress').value=0;$('play').textContent=playing?'暂停':'播放'});$('progress').addEventListener('input',()=>{playing=false;$('play').textContent='播放'});
+const defaultIndex=report.routes.findIndex(r=>r.id==='door-0-offset-+0.00');$('route').value=String(Math.max(0,defaultIndex));choose();
+function wireBox(x,z,yaw,color){const c=Math.cos(yaw),s=Math.sin(yaw),p=[];for(const y of [.05,.55])for(const[u,v]of[[-1,-1],[1,-1],[1,1],[-1,1]])p.push(new Vec3(x+c*u*.38-s*v*.18,y,z+s*u*.38+c*v*.18));for(let i=0;i<4;i++){app.drawLine(p[i],p[(i+1)%4],color,false);app.drawLine(p[i+4],p[(i+1)%4+4],color,false);app.drawLine(p[i],p[i+4],color,false)}}
+app.on('update',dt=>{if(!selected)return;let t=Number($('progress').value);if(playing){t=Math.min(1,t+dt*.3/selected.length);$('progress').value=t;if(t===1){playing=false;$('play').textContent='播放'}}const hit=selected.contact_fraction;const actual=hit===null?t:Math.min(t,Math.max(0,hit-.002/selected.length));const a=selected.start,b=selected.end;body.setPosition(a[0]+(b[0]-a[0])*actual,.3,a[1]+(b[1]-a[1])*actual);body.setEulerAngles(0,-selected.yaw*180/Math.PI,0);go2.setPose(body.getPosition().x,body.getPosition().z,selected.yaw);window.reviewPose={actual,planned:t,route:selected,position:[body.getPosition().x,body.getPosition().z]};const stopped=hit!==null&&t>=hit;const color=selected.initial_intersection?new Color(.8,.3,1):stopped?new Color(1,.35,.07):new Color(.1,.6,1);material.diffuse.copy(color);material.emissive.copy(color).mulScalar(.25);material.update();contact.enabled=stopped&&selected.contact_point!==null;if(contact.enabled)contact.setPosition(...selected.contact_point);if($('showEnvelope').checked)wireBox(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,selected.yaw,new Color(1,1,1));for(let k=0;k<20;k+=2){const u=k/20,v=(k+1)/20;app.drawLine(new Vec3(a[0]+(b[0]-a[0])*u,.06,a[1]+(b[1]-a[1])*u),new Vec3(a[0]+(b[0]-a[0])*v,.06,a[1]+(b[1]-a[1])*v),new Color(1,1,1),false)}});
+$('loading').style.display='none';window.reviewReady=true;
+}catch(error){$('loading').textContent='加载失败：'+String(error);console.error(error)}
+</script></body></html>

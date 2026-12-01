@@ -1,0 +1,443 @@
+import * as pc from 'playcanvas';
+// Application demo derived from V2. Frozen benchmark viewer remains unchanged.
+import {Episode,Navigation,replay} from './episode-v2.mjs';
+import {ThermalEpisode,replayThermal} from './episode-v3-thermal.mjs';
+import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
+import {VisualEpisode,replayVisual} from './visual-episode.mjs';
+import {VisualGeometry} from './visual-geometry.mjs';
+import {visualInput} from './visual-protocol.mjs';
+import {candidateInput,rebindCandidateAction} from './candidate-protocol.mjs';
+import {CandidateRulePolicy} from './candidate-policy.mjs';
+import {DemoOrbit,attachOrbit} from './demo-orbit.mjs';
+import {RulePolicy} from './policy-v2.mjs';
+import {policyInput} from './protocol.mjs';
+import {makePerceptionRecord} from './perception-adapter.mjs';
+import {DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
+import {createStoveAnomaly} from './stove-anomaly.mjs';
+import {createObserver} from './observer.mjs';
+import {LocalTaskRuntime} from './local-task-runtime.mjs';
+import {executeSurvey} from './survey-executor.mjs';
+import {createVolume} from './volume.mjs';
+import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
+import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
+import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
+import {GO2_JOINT_NAMES} from '../../src/features/gaussian-viewer/robot/go2RigDefinition.ts';
+const $=id=>document.getElementById(id),canvas=$('scene');
+const observer=createObserver();
+const orbit=new DemoOrbit();let scenePaused=false,scriptActive=false,scriptStop=false,serviceAvailable=false,exportUrl=null;
+attachOrbit($('live-spectator'),orbit);
+$('orbit-reset').onclick=()=>orbit.reset(episode?.kitchen);
+$('orbit-robot').onclick=()=>{if(episode)orbit.focus([episode.robot[0],.5,episode.robot[1]]);};
+$('pause-scene').onclick=()=>{scenePaused=!scenePaused;$('pause-scene').textContent=scenePaused?'继续仿真':'暂停仿真';};
+$('stop-script').onclick=()=>{scriptStop=true;scenePaused=false;$('pause-scene').textContent='暂停仿真';};
+const app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:true}});
+app.setCanvasFillMode(pc.FILLMODE_NONE);app.setCanvasResolution(pc.RESOLUTION_FIXED,960,540);app.graphicsDevice.maxPixelRatio=1;
+app.scene.ambientLight=new pc.Color(.62,.66,.72);app.scene.toneMapping=pc.TONEMAP_ACES;app.scene.gammaCorrection=pc.GAMMA_SRGB;
+const camera=new pc.Entity('Episode camera');camera.addComponent('camera',{clearColor:new pc.Color(.11,.14,.18),fov:65,nearClip:.025,farClip:25});app.root.addChild(camera);camera.camera.requestSceneDepthMap(true);
+const spectatorCamera=new pc.Entity('Presentation-only orbit camera');spectatorCamera.addComponent('camera',{clearColor:new pc.Color(.11,.14,.18),fov:65,nearClip:.025,farClip:25});app.root.addChild(spectatorCamera);spectatorCamera.camera.requestSceneDepthMap(true);spectatorCamera.enabled=false;
+for(const [pos,intensity] of [[[5,4,-2],1.6],[[8,4,-7],1.2]]){const light=new pc.Entity('Room fill');light.addComponent('light',{type:'directional',intensity,castShadows:false});light.setPosition(...pos);light.lookAt(4,0,-4);app.root.addChild(light);}
+const scratch=document.createElement('canvas');scratch.width=960;scratch.height=540;const ctx=scratch.getContext('2d',{willReadFrequently:true});
+let candidateGeometry,candidateCatalog=null,candidateMarkers=[],selectedCandidate=null;
+let depthGeometry,visualSelection=null,visualSelectionPackets=[],visualCanvasRevision=0;
+const isVisual=()=>episode instanceof VisualEpisode;
+const candidateRoot=new pc.Entity('Display-only candidates');app.root.addChild(candidateRoot);
+let episode,nav,volume,rig,room,loaded=false,advancing=false,capturing=false,busy=false,view='spectator',displayPass='rgb',policy=null,lastPackets=[],surveyViews=[],lastSaved=null;
+let materialRows=[],baselines=new Map(),runtimeErrors=[],policySteps=[],actionHistory=[],batchResults=[],cancelBatch=false;
+let localPerceptionAvailable=false,localPerceptionRuns=[];
+let localReviewPackets=new Map();
+let policyKind='manual',modelRun=null,taskRuntime=null,cancelRequested=false;
+let modelActive=false,pauseRequested=false,stopRequested=false,stepPermit=false,wakeModel=null,operatorWaiting=false;
+let modelRequestInFlight=false,modelRequestCaptureTick=null,modelRequestStartedAt=0;
+const liveViews=['spectator','fixed','spectator','robot','spectator','thermal'],liveContexts=Object.fromEntries([...new Set(liveViews)].map(v=>[v,$('live-'+v).getContext('2d')]));
+let liveIndex=0;
+window.addEventListener('error',e=>{runtimeErrors.push(String(e.message));$('error').textContent=runtimeErrors.join('\n');});
+const rawVertex=`attribute vec3 aPosition;uniform mat4 matrix_model;uniform mat4 matrix_viewProjection;void main(){gl_Position=matrix_viewProjection*matrix_model*vec4(aPosition,1.);}`;
+const rawFragment=`precision highp float;uniform vec3 uColor;void main(){gl_FragColor=vec4(uColor,1.);}`;
+function flat(name,color){const mat=new pc.ShaderMaterial({uniqueName:name,attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:rawVertex,fragmentGLSL:rawFragment});mat.setParameter('uColor',color);mat.cull=pc.CULLFACE_NONE;return mat;}
+const cold=flat('episode-cold',[.08,.0064,.276]),hotTv=flat('episode-tv',[1,1,0]),hotStove=flat('episode-stove',[1,1,0]);
+const masks={other:flat('episode-mask-other',[0,0,0]),tv:flat('episode-mask-tv',[1,0,0]),stove:flat('episode-mask-stove',[0,0,1])};
+const gas=[[9.11,.959,-6.597],[9.11,.959,-7.003]].map((c,i)=>createGasVolume(app,c,i));
+const anomaly=createStoveAnomaly(app);
+const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
+function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_appliance_tv'))return 'tv';if(n.name==='F_appliance_hob'||n.name.startsWith('STOVE_'))return 'stove';}return 'other';}
+function poseFor(kind){
+ if(kind==='spectator')return orbit.pose();
+ const kitchen=episode.kitchen;
+ if(kind==='fixed')return kitchen?{position:[7.9,2.2,-5.6],target:[9.1,.96,-6.8]}:{position:[6.65,2.25,-3.3],target:[4.6,.95,-3.9]};
+ const [x,z]=episode.robot;if(isVisual())return {position:[x,.50,z],target:episode.lookAt};if(episode instanceof CandidateEpisode)return {position:[x,.50,z],target:candidateGeometry.targets[episode.cameraTarget].position};return {position:[x,.50,z],target:kitchen?[9.11,1,-6.8]:[4.25,1.35,-4.43]};
+}
+function setView(kind,pass='rgb'){
+ candidateRoot.enabled=kind==='spectator'&&$('show-candidates').checked;
+ displayPass=pass;const p=poseFor(kind),activeCamera=kind==='spectator'?spectatorCamera:camera;camera.enabled=kind!=='spectator';spectatorCamera.enabled=kind==='spectator';activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
+ rig.robotRoot.enabled=(kind==='fixed'||kind==='spectator')&&pass==='rgb';
+ for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:pass==='mask'?masks[row.tag]:row.tag==='tv'?hotTv:row.tag==='stove'?hotStove:cold;
+ volume.entity.enabled=pass==='rgb'&&(episode.fields().flame>1e-4||episode.fields().smoke>1e-4);
+ for(const g of gas)g.entity.enabled=pass==='rgb'&&episode.fields().burner>0;
+ anomaly.entity.enabled=pass==='rgb'&&episode.fields().stoveFlame>0;
+ return p;
+}
+function sync(){
+ if(!loaded)return;const s=episode.state(),f=s.fields;
+ volume.update(f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
+ screen.enabled=s.simTime<episode.config.occlusionUntil;
+ const pixelsNode=room.findByName('F_appliance_tv_pixels');if(pixelsNode)pixelsNode.enabled=episode.kitchen||s.simTime<44/24;
+ for(const [m,h] of [[hotTv,.08+.92*f.heat],[hotStove,.08+.92*f.stoveHeat]])m.setParameter('uColor',[h,h*h,.3*(1-h)]);
+ const q=new pc.Quat().setFromEulerAngles(0,s.heading*180/Math.PI,0);
+ const walking=s.pending?.type==='moveTo';
+ rig.applyPose({sequence:s.tick,simulationTime:s.simTime,wallTime:0,rootPosition:[s.robot[0],.32,s.robot[1]],rootOrientation:[q.x,q.y,q.z,q.w],joints:GO2_JOINT_NAMES.map((name,i)=>({name,position:i%3===0?0:i%3===1?.8+(walking?.12*Math.sin(s.simTime*8+Math.floor(i/3)*Math.PI):0):-1.5}))});
+ if(!capturing)setView(view==='thermal'?'robot':view,view==='thermal'?'thermal':'rgb');else{volume.entity.enabled=displayPass==='rgb'&&volume.entity.enabled;anomaly.entity.enabled=displayPass==='rgb'&&anomaly.entity.enabled;gas.forEach(g=>{g.entity.enabled=displayPass==='rgb'&&g.entity.enabled;});}
+ $('time').textContent=`t = ${s.simTime.toFixed(2)} s · tick ${s.tick}`;$('resource').textContent=`资源 ${s.resources.toFixed(1)}`;$('pose').textContent=`(${s.robot.map(v=>v.toFixed(2)).join(', ')}) m`;$('phase').textContent=s.done?s.outcome.conclusion:s.pending?.type??'等待观察';
+}
+app.on('update',dt=>{
+ if(advancing&&!scenePaused&&!capturing&&episode&&!episode.done)episode.advance(dt*Number($('speed').value),{stopAtActionEnd:!modelRequestInFlight});
+ sync();
+ if(modelRequestInFlight&&episode){
+  const wall=((performance.now()-modelRequestStartedAt)/1000).toFixed(1),sim=Math.max(0,(episode.tick-modelRequestCaptureTick)*.05).toFixed(2);
+  $('model-status').textContent=`${modelRun?.model??'MLLM'} · 网络等待 ${wall}s · 仿真继续 t=${episode.time.toFixed(2)}s（本次推进 ${sim}s）`;
+ }
+});app.start();
+app.on('frameend',()=>{
+ if(!loaded||capturing)return;
+ const available=view==='spectator'||episode.sensorAvailable(view==='thermal'?'robot-thermal':view==='fixed'?'fixed-rgb':'robot-rgb'),context=liveContexts[view];
+ if(available){context.drawImage(canvas,0,0);if(view==='spectator'&&candidateRoot.enabled)drawCandidateLabels(context);}else{context.fillStyle='#080d15';context.fillRect(0,0,960,540);context.fillStyle='#b5c5d6';context.font='24px sans-serif';context.fillText('传感器缺帧 · 无当前图像',300,270);}
+ $('live-'+view+'-caption').textContent=`${available?'实时预览':'传感器缺帧'} · t=${episode.time.toFixed(2)} s · tick ${episode.tick}${view==='thermal'?' · 相对表面热状态':''}`;
+ view=liveViews[++liveIndex%liveViews.length];
+});
+const frame=()=>new Promise(resolve=>app.once('frameend',resolve));
+async function settle(){await frame();await frame();}
+function pixels(){ctx.drawImage(canvas,0,0,960,540);return ctx.getImageData(0,0,960,540).data;}
+function cueFrom(image,mask,baseline,thermal){
+ const result={};
+ for(const [id,ch] of [['tv',0],['stove',2]]){
+  let count=0,hot=0,heat=0,changed=0,warm=0,blue=0,warmAll=0,blueAll=0,minX=960,maxX=0,minY=540,maxY=0;
+  for(let i=0;i<mask.length;i+=4)if(mask[i+ch]>220&&mask[i+(ch===0?2:0)]<30){const p=i/4,x=p%960,y=Math.floor(p/960);count++;minX=Math.min(x,minX);maxX=Math.max(x,maxX);minY=Math.min(y,minY);maxY=Math.max(y,maxY);if(thermal){hot+=image[i]>62?1:0;heat+=Math.max(0,(image[i]/255-.08)/.92);}}
+  // RGB region includes the plume above the mapped object. Mask is geometric metadata, not a fire label.
+  let samples=0;
+  if(count>30){const top=Math.max(0,minY-Math.round((maxY-minY)*(id==='stove'?2:.9)));for(let y=top;y<=maxY;y++)for(let x=Math.max(0,minX-20);x<=Math.min(959,maxX+20);x++){const i=(y*960+x)*4;samples++;const warmPixel=image[i]>140&&image[i]>image[i+1]*1.12&&image[i+1]>image[i+2]*1.15,bluePixel=image[i+2]>100&&image[i+2]>image[i]*1.3&&image[i+2]>image[i+1]*1.1;warmAll+=warmPixel?1:0;blueAll+=bluePixel?1:0;if(baseline&&Math.abs(image[i]-baseline[i])+Math.abs(image[i+1]-baseline[i+1])+Math.abs(image[i+2]-baseline[i+2])>65){changed++;if(warmPixel)warm++;if(bluePixel)blue++;}}}
+  result[id]={visible:count>80,visiblePixels:count,hotFraction:thermal&&count?hot/count:0,meanHeat:thermal&&count?heat/count:0,changeFraction:samples?changed/samples:0,warmChangeFraction:samples?warm/samples:0,blueChangeFraction:samples?blue/samples:0,warmFraction:samples?warmAll/samples:0,blueFraction:samples?blueAll/samples:0};
+ }
+ return result;
+}
+async function observe(){
+ if(!loaded)throw Error('not loaded');capturing=true;$('live-status').textContent='正在采集模型同步快照 · 实时预览短暂停留';const tick=episode.tick,packets=[];
+ try{
+  sync();
+  for(const sensorId of ['fixed-rgb','robot-rgb','robot-thermal']){
+   if(!episode.sensorAvailable(sensorId)){const packet={episodeId:episode.id,tick,simTime:episode.time,sensorId,capturedAt:new Date().toISOString(),valid:false,unavailableReason:'sensor-unavailable',image:null,cues:{}};packets.push(packet);continue;}
+   const kind=sensorId==='fixed-rgb'?'fixed':'robot',thermal=sensorId==='robot-thermal',pose=setView(kind,thermal?'thermal':'rgb');await settle();
+   const data=pixels(),image=canvas.toDataURL('image/png'),key=sensorId+JSON.stringify(pose.position);
+   setView(kind,'mask');await settle();const mask=pixels();
+   const cues=cueFrom(data,mask,baselines.get(key),thermal);if(!baselines.has(key))baselines.set(key,new Uint8ClampedArray(data));
+   if(episode.tick!==tick)throw Error('world advanced during synchronized capture');
+   const packet={episodeId:episode.id,tick,simTime:episode.time,sensorId,capturedAt:new Date().toISOString(),valid:true,width:960,height:540,pose,fov:65,near:.025,far:25,projectionMatrix:Array.from(camera.camera.projectionMatrix.data),viewMatrix:Array.from(camera.camera.viewMatrix.data),image,cues,
+    model:thermal?'geometry-surface-relative-heat-v1':'playcanvas-rgb-v1',perception:'handwritten pixel/change statistics in static mapped-object regions; no learned detector'};
+   packets.push(packet);
+  }
+  episode.recordObservation(packets);lastPackets=packets;refreshCandidates();document.documentElement.dataset.observation=JSON.stringify(packets.map(({image,...p})=>p));return packets;
+ }finally{capturing=false;$('live-status').textContent='随动作更新 · 各视角标注各自时间';sync();}
+}
+async function runLocalPerception(){
+ if(!lastPackets.length||lastPackets.some(p=>p.tick!==episode.tick))throw Error('请先采集当前时刻的同步快照');
+ const episodeId=episode.id,observationId=`${episode.id}:${episode.tick}`,rgb=lastPackets.filter(p=>['fixed-rgb','robot-rgb'].includes(p.sensorId));
+ if(localPerceptionRuns.some(run=>run.observationId===observationId))throw Error('当前快照已有本地推理记录；如需重新推理，请先采集新快照');
+ if(rgb.length!==2||rgb.some(p=>!p.valid||!p.image))throw Error('固定 RGB 或机载 RGB 缺帧；本次不生成不完整感知记录');
+ const records=[];
+ for(const packet of rgb){
+  $('local-perception-result').textContent=`正在运行本地分割模型：${packet.sensorId} · tick ${packet.tick}`;
+  const response=await fetch('/fire-demo-api/local-perception',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({episodeId,observationId,captureTick:packet.tick,simTime:packet.simTime,sensorId:packet.sensorId,image:packet.image})});
+  const result=await response.json();if(!response.ok)throw Error(result.error??`本地感知失败（HTTP ${response.status}）`);
+  records.push(makePerceptionRecord({...result,result}));
+ }
+ const thermal=lastPackets.find(p=>p.sensorId==='robot-thermal');
+ const run={schema:'local-perception-run-v1',episodeId,observationId,captureTick:episode.tick,simTime:episode.time,
+  source:'actual-local-model-inference',records,thermalEvidence:thermal?.valid?{sensorId:'robot-thermal',tick:thermal.tick,
+   simTime:thermal.simTime,model:thermal.model,perception:thermal.perception,cues:structuredClone(thermal.cues),
+   interpretation:'仿真相对表面热状态及现有几何区域统计；未由学习模型推断，非摄氏度。'}:{sensorId:'robot-thermal',valid:false},
+  policyAction:null,execution:null,trainingLabel:null};
+ localPerceptionRuns.push(run);$('local-perception-result').textContent=JSON.stringify(run,null,2);
+ localReviewPackets=new Map(rgb.map(packet=>[packet.sensorId,packet]));
+ run.humanEvidenceReview={schema:'human-evidence-review-v1',status:'pending',records:[]};
+ $('local-review').hidden=false;$('local-review-sensor').value='fixed-rgb';$('review-segmentation').value='unreviewed';$('review-evidence').value='unreviewed';$('review-note').value='';$('save-local-review').disabled=false;
+ $('local-review-status').textContent='尚无审核记录';await drawLocalReview();
+ $('local-perception-status').textContent=`真实本地推理完成 · 2 路 RGB · ${records.reduce((s,r)=>s+r.inferenceMs,0).toFixed(1)} ms 模型计算累计 · 当前仅记录感知，未自动执行动作`;
+ return run;
+}
+async function drawLocalReview(){
+ const packet=localReviewPackets.get($('local-review-sensor').value),canvas=$('local-review-canvas'),context=canvas.getContext('2d');
+ if(!packet?.image){context.clearRect(0,0,canvas.width,canvas.height);return;}
+ const image=new Image();image.src=packet.image;await image.decode();context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height);
+ const run=localPerceptionRuns.find(item=>item.observationId===`${episode.id}:${packet.tick}`),record=run?.records.find(item=>item.sensorId===packet.sensorId);
+ const existing=run?.humanEvidenceReview?.records.find(item=>item.sensorId===packet.sensorId);$('review-segmentation').value=existing?.segmentationQuality??'unreviewed';$('review-evidence').value=existing?.visibleEvidence??'unreviewed';$('review-note').value=existing?.note??'';
+ if(!record)return;context.strokeStyle='#00ff75';context.lineWidth=3;context.fillStyle='rgba(0,255,117,.16)';
+ for(const region of record.regions??[]){if(!region.polygon?.length)continue;context.beginPath();region.polygon.forEach(([x,y],i)=>i?context.lineTo(x*canvas.width/record.width,y*canvas.height/record.height):context.moveTo(x*canvas.width/record.width,y*canvas.height/record.height));context.closePath();context.fill();context.stroke();}
+}
+function recordLocalReview(){
+ const run=localPerceptionRuns.at(-1),sensorId=$('local-review-sensor').value;
+ if(!run||!['fixed-rgb','robot-rgb'].includes(sensorId))throw Error('没有可审核的本地推理记录');
+ const segmentation=$('review-segmentation').value,evidence=$('review-evidence').value;
+ if(segmentation==='unreviewed'||evidence==='unreviewed')throw Error('请分别完成分割质量和可见证据审核；不确定也是有效选择');
+ const review=run.humanEvidenceReview,record={sensorId,reviewedAt:new Date().toISOString(),segmentationQuality:segmentation,visibleEvidence:evidence,note:$('review-note').value.trim()||null};
+ const old=review.records.findIndex(item=>item.sensorId===sensorId);if(old>=0)review.records[old]=record;else review.records.push(record);
+ review.status=review.records.length===2?'complete':'partial';$('local-review-status').textContent=`已记录 ${review.records.length}/2 路人工审核；请保存回合以落盘`;
+ $('local-perception-result').textContent=JSON.stringify(run,null,2);return record;
+}
+function currentPolicyInput(options={}){
+ const p=episode.proprioception(),task=taskRuntime?.snapshot();
+ if(task&&p.activeTask)p.activeTask={...p.activeTask,taskId:task.id,elapsedTicks:task.elapsedTicks,maxDurationTicks:task.maxDurationTicks};
+ if(isVisual())return visualInput(p,lastPackets,actionHistory,episode.visualObservation.id);
+ if(episode instanceof CandidateEpisode&&candidateCatalog?.generatedAtTick!==episode.tick)refreshCandidates();
+ return episode instanceof CandidateEpisode?candidateInput(p,lastPackets,actionHistory,episode.candidates(),{...options,recentViews:surveyViews.filter(v=>v.tick<episode.tick).slice(-2)}):policyInput(p,lastPackets,actionHistory,options);
+}
+function refreshCandidates(){
+ $('visual-panel').hidden=!isVisual()||!visualSelection;document.querySelector('.candidate-panel').hidden=isVisual();
+ candidateCatalog=!isVisual()&&episode instanceof CandidateEpisode?episode.candidates():null;
+ const options=candidateCatalog?.candidates??[];const selection=$('candidate-select').value;
+ $('candidate-select').replaceChildren(...options.map((c,i)=>new Option(`${i+1} · ${c.target==='tv'?'电视':'灶台'}${c.role==='work'?'处置':'观察'} · 路程 ${c.pathLength.toFixed(2)} m · 几何通视 ${Math.round(c.geometricVisibility*100)}%`,c.id)));
+ if(options.some(c=>c.id===selection))$('candidate-select').value=selection;
+ $('candidate-summary').textContent=candidateCatalog?`t=${episode.time.toFixed(2)} s 更新 · ${options.length} 个候选位置 · 蓝色观察 / 橙色处置 · 黄色为选中位置与路径。到位后重新采集。`:'固定点位对照模式：沿用原有五个点位。';
+ $('candidate-empty').textContent=candidateCatalog?candidateCatalog.targets.filter(t=>!t.workCandidates||!t.observationCandidates).map(t=>`${t.id==='tv'?'电视':'灶台'}：${!t.observationCandidates?'无可达通视观察点；':''}${!t.workCandidates?'无可达通视处置点':''}`).join(' / '):'';
+ renderCandidates();
+}
+function renderCandidates(){
+ for(const child of [...candidateRoot.children]){for(const instance of child.render?.meshInstances??[])instance.material.destroy();child.destroy();}candidateMarkers=[];
+ for(const [i,c]of (candidateCatalog?.candidates??[]).entries()){
+  const chosen=c.id===selectedCandidate,existing=candidateMarkers.find(m=>m.key===JSON.stringify(c.position));
+  if(existing){existing.label+='/'+(i+1);if(chosen||c.role==='work')existing.entity.render.meshInstances[0].material.setParameter('uColor',chosen?[1,.9,.15]:[1,.45,.08]);continue;}
+  const entity=new pc.Entity(c.id);
+  entity.addComponent('render',{type:'sphere',material:flat('candidate-'+i,chosen?[1,.9,.15]:c.role==='work'?[1,.45,.08]:[.1,.65,1])});
+  entity.setPosition(c.position[0],.08,c.position[1]);entity.setLocalScale(.12,.12,.12);candidateRoot.addChild(entity);candidateMarkers.push({entity,key:JSON.stringify(c.position),label:String(i+1)});
+ }
+ if(isVisual()&&episode.lastGrounding){
+  const g=episode.lastGrounding;
+  for(const [label,p,color]of [['选点深度',g.anchor,[.2,1,.6]],['实际落脚',g.position?[g.position[0],.08,g.position[1]]:null,[1,.9,.15]],['疑似表面',g.suspectedFire?.anchor,[.9,.3,1]]]){
+   if(!p)continue;const entity=new pc.Entity(label);entity.addComponent('render',{type:'sphere',material:flat('visual-'+label,color)});entity.setPosition(...p);entity.setLocalScale(.1,.1,.1);candidateRoot.addChild(entity);candidateMarkers.push({entity,key:label,label});
+  }
+ }
+ const path=episode?.pending?.type==='moveTo'?episode.pending.path:isVisual()?episode.lastGrounding?.path??[]:[];
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],d=Math.hypot(b[0]-a[0],b[1]-a[1]),entity=new pc.Entity('Selected path');
+  entity.addComponent('render',{type:'box',material:flat('path-'+i,[1,.85,.12])});entity.setPosition((a[0]+b[0])/2,.035,(a[1]+b[1])/2);
+  entity.setLocalScale(.025,.025,d);entity.setEulerAngles(0,Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI,0);candidateRoot.addChild(entity);
+ }
+}
+function drawCandidateLabels(context){
+ context.font='bold 16px sans-serif';context.textAlign='center';
+ for(const {entity,label}of candidateMarkers){const p=spectatorCamera.camera.worldToScreen(entity.getPosition());if(p.z<=0||p.x<0||p.x>960||p.y<0||p.y>540)continue;const width=context.measureText(label).width+10;context.fillStyle='#06101a';context.fillRect(p.x-width/2,p.y-24,width,20);context.fillStyle='#fff';context.fillText(label,p.x,p.y-8);}
+}
+function drawVisualSelection(){
+ const revision=++visualCanvasRevision,sensor=visualSelection?.sensorId,p=visualSelectionPackets.find(p=>p.sensorId===sensor),target=$('visual-image'),context=target.getContext('2d');
+ context.clearRect(0,0,960,540);if(!p?.valid){$('visual-caption').textContent='此传感器缺帧，不能选点';return;}
+ const img=new Image();img.onload=()=>{if(revision!==visualCanvasRevision)return;context.drawImage(img,0,0,960,540);
+  for(const [s,point,color,label]of [[visualSelection?.sensorId,visualSelection?.point,'#39f8a5','站立'],[visualSelection?.suspectedFire?.sensorId,visualSelection?.suspectedFire?.point,'#ed73ff','疑似表面']]){
+   if(s!==sensor||!point)continue;const [x,y]=[point[0]*960,point[1]*540];context.strokeStyle=color;context.lineWidth=3;context.beginPath();context.moveTo(x-12,y);context.lineTo(x+12,y);context.moveTo(x,y-12);context.lineTo(x,y+12);context.stroke();context.fillStyle=color;context.font='20px sans-serif';context.fillText(label,x+14,y-10);
+  }
+ };img.src=p.image;$('visual-caption').textContent=`${sensor} · 原始快照 tick ${p.tick} · 绿色：站立；紫色：疑似表面。标记不进入模型。`;
+}
+function renderLog(){
+ const names={visualMove:'图像选点移动',moveTo:'移动',suppress:'模拟处置',wait:'等待复核',report:'提交结论'};
+ $('log').textContent=(policy?.decisions??[]).map(d=>`${(d.tick*.05).toFixed(2)}s ${names[d.action.type]??d.action.type} ${d.action.viewpoint??d.action.conclusion??''}\n${d.reason}`).join('\n\n')||episode.events.filter(e=>e.type==='action-result').map(e=>`${e.simTime.toFixed(2)}s ${e.action}: ${e.reason}`).join('\n');$('log').scrollTop=$('log').scrollHeight;
+ if(episode.done){const o=episode.outcome,labels={controlled:'完成处置与复核',normal:'正常用火，无需处置',unresolved:'证据不足，未确认',timeout:'回合超时'};$('outcome').textContent=`${o.success?'通过':'未通过'} · ${labels[o.conclusion]??o.conclusion}\n仿真用时 ${episode.time.toFixed(2)} 秒 / 资源 ${o.resourceUsed.toFixed(2)}\n${o.verified?'已取得间隔复核证据':o.normalVerified?'已取得两次固定监控证据':'当前证据不足'}`;}
+}
+async function manualAct(action){const tick=episode.tick;const result=await act(action);const receipt=structuredClone(episode.lastResult??result);actionHistory.push({tick,action:structuredClone(action),result:receipt});policySteps.push({tick,action:structuredClone(action),source:'operator',result:receipt});return result;}
+async function act(action,{onProgress=null,progressTicks=20}={}){
+ if(action.type==='visualMove'){visualSelection=structuredClone(action);if(action.observationId===episode.visualObservation?.id)visualSelectionPackets=lastPackets; $('visual-panel').hidden=false;drawVisualSelection();}
+ const previousGrounding=episode.lastGrounding,result=episode.command(action);
+ if(action.type==='visualMove'){$('visual-output').textContent=JSON.stringify({proposal:action,execution:episode.lastGrounding!==previousGrounding?episode.lastGrounding:result},null,2);renderCandidates();}
+ if(action.type==='moveTo'&&result.ok){selectedCandidate=action.viewpoint;renderCandidates();}renderLog();if(!result.ok)return result;const startedTick=episode.tick;let lastProgressTick=startedTick;advancing=true;
+ try{while(episode.pending&&!episode.done){await frame();if(cancelRequested&&episode.pending){episode.cancelPending('operator-stop');break;}if(!episode.pending)break;if(onProgress&&episode.tick-lastProgressTick>=progressTicks){lastProgressTick=episode.tick;await onProgress({startedTick,tick:episode.tick,task:episode.proprioception().activeTask});}}}
+ finally{if(!modelRequestInFlight)advancing=false;}sync();renderLog();if(action.type==='visualMove')drawVisualSelection();return episode.lastResult;
+}
+const localToolNames={visualMove:'navigate_to_visual_point',moveTo:'navigate_to_waypoint',survey:'survey_targets',wait:'wait_and_observe',suppress:'run_suppression_skill',report:'report_episode'};
+async function callLocalExecutor(action,options={}){
+ const startedTick=episode.tick,tool=localToolNames[action.type]??'reject_unknown_action';
+ if(!taskRuntime||taskRuntime.episodeId!==episode.id)taskRuntime=new LocalTaskRuntime(episode.id);
+ const maxDurationTicks=action.type==='survey'?1200:Number.isFinite(action.duration)?Math.min(1200,Math.ceil(action.duration/.05)):1200;taskRuntime.start(action,startedTick,{maxDurationTicks});
+ const onProgress=async progress=>{
+  const status=taskRuntime.progress(progress.tick,progress.task);
+  if(status.timedOut){episode.cancelPending('task-timeout');return;}
+  await options.onProgress?.({...progress,taskHandle:status.task});
+ };
+ let receipt;
+ if(action.type==='survey'){
+  const plan=await executeSurvey({targets:action.targets,getCandidates:()=>{refreshCandidates();return episode.candidates().candidates;},
+   move:move=>act(move,{onProgress}),observe,cancelled:()=>cancelRequested,ended:()=>episode.done});
+  surveyViews=plan.views.slice(-2);receipt={ok:plan.ok,reason:plan.reason,action:'survey',steps:plan.steps,observationTicks:surveyViews.map(v=>v.tick)};
+ }else{
+  const result=await act(action,{...options,onProgress});receipt=structuredClone(episode.lastResult??result);
+ }
+ const task=taskRuntime.finish(episode.tick,receipt);
+ return {taskId:task.id,status:task.status,maxDurationTicks,arguments:structuredClone(action),startedTick,finishedTick:episode.tick,simulatedDurationSeconds:(episode.tick-startedTick)*.05,result:receipt};
+}
+function reset(){
+ scenePaused=false;$('pause-scene').textContent='暂停仿真';const selected=getCase($('scenario').value);if(selected.split!=='development')throw Error('reserved case is not available in development UI');episode=$('navigation-mode').value==='visual'?new VisualEpisode(nav,candidateGeometry,depthGeometry,selected.config,selected.seed,crypto.randomUUID()):$('navigation-mode').value==='dynamic'?new CandidateEpisode(nav,candidateGeometry,selected.config,selected.seed,crypto.randomUUID()):new ($('engine').value==='continuous'?ThermalEpisode:Episode)(nav,selected.config,selected.seed,crypto.randomUUID());selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
+ policy=null;policyKind='manual';modelRun=null;taskRuntime=null;cancelRequested=false;lastPackets=[];surveyViews=[];lastSaved=null;baselines.clear();$('outcome').textContent='';$('status').textContent=isVisual()?(serviceAvailable?'点击「运行模型闭环」，模型将根据三路观测决定下一步，无需手动选点。':'模型服务未连接，可查看三路观测。'):serviceAvailable?'场景就绪 · 可运行案例、规则或模型闭环':'场景就绪 · 可运行案例或规则演示';$('error').textContent='';$('validation').textContent='尚未校验';sync();renderLog();
+ observer.reset();if(exportUrl){URL.revokeObjectURL(exportUrl);exportUrl=null;}$('download-log').hidden=true;
+}
+function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?replayCandidates:log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
+async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:SUITE_VERSION,caseId:$('scenario').value,split:'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch('/fire-demo-api/save-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
+async function scriptedDemo(){
+ if(isVisual())throw Error('脚本演示请切换到候选点或固定点位对照');
+ reset();policyKind='scripted-demo';scriptActive=true;scriptStop=false;observer.stage('固定脚本演示 · 未调用模型');$('status').textContent='正在运行案例脚本';$('stop-script').disabled=false;
+ try{
+  const normal=['D09','D10'].includes($('scenario').value);
+  const actions=normal?[{type:'wait',duration:6},{type:'wait',duration:6}]:[{type:'wait',duration:6},{type:'moveTo',viewpoint:episode.kitchen?'kitchen':'operate'},
+   {type:'suppress',target:episode.kitchen?'stove':'tv',duration:5},...[3,3,3,6,15].map(duration=>({type:'wait',duration}))];
+  await observe();await previewInput();
+  for(const plannedAction of actions){
+   let action=plannedAction;if(action.type==='moveTo'&&episode instanceof CandidateEpisode){const candidate=episode.candidates().candidates.find(c=>c.target===(episode.kitchen?'stove':'tv')&&c.role==='work');if(!candidate){$('model-status').textContent='当前没有合适的处置候选点，脚本停止';break;}action={type:'moveTo',viewpoint:candidate.id};}
+   if(scriptStop||episode.done)break;
+   const step={tick:episode.tick,observationIndices:lastPackets.map(p=>episode.observations.findLastIndex(o=>o.tick===p.tick&&o.sensorId===p.sensorId)),history:structuredClone(actionHistory.slice(-20)),action:structuredClone(action),source:'script'};
+   await act(action);step.result=structuredClone(episode.lastResult);policySteps.push(step);actionHistory.push({tick:step.tick,action:step.action,result:step.result});
+   await observe();if(!episode.done)await previewInput();
+  }
+  observer.stage(scriptStop?'已结束脚本':'案例演示完成');
+  $('model-status').textContent='固定脚本演示结束；未调用模型，未自动宣告处置成功。';await save();
+ }finally{scriptActive=false;$('stop-script').disabled=true;}
+}
+async function baseline(){
+ if(isVisual())throw Error('规则基线请切换到候选点或固定点位对照');
+ reset();policyKind='rule';policy=episode instanceof CandidateEpisode?new CandidateRulePolicy():new RulePolicy();await observe();
+ while(!episode.done){
+  let indices=lastPackets.map(p=>episode.observations.findLastIndex(o=>o.tick===p.tick&&o.sensorId===p.sensorId));
+  if(episode.config.decisionLatency){episode.elapse(episode.config.decisionLatency);sync();await frame();if(episode.done)break;}
+  const publicInput=currentPolicyInput({includeCues:true});
+  const action=policy.decide(publicInput);if(!action)break;
+  const step={tick:episode.tick,observationIndices:indices,proprioception:publicInput.proprioception,history:structuredClone(actionHistory.slice(-20)),action:structuredClone(action)};
+  await act(action);step.result=structuredClone(episode.lastResult);policySteps.push(step);actionHistory.push({tick:step.tick,action:step.action,result:step.result});
+  if(!episode.done)await observe();
+ }
+ renderLog();verify();await save();return {caseId:$('scenario').value,path:lastSaved.path,outcome:episode.outcome};
+}
+async function inspectInput(input){
+ if(!serviceAvailable)throw Error('本地模型服务未连接；当前三路快照仍可查看，可继续案例演示并导出日志');
+ const r=await fetch('/fire-demo-api/model-inspect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+ if(!r.ok){const detail=await r.text();throw Error(`本地模型服务不可用（HTTP ${r.status}）：${detail.slice(0,600)}`);}return r.json();
+}
+async function previewInput(){
+ if(episode.done)throw Error('回合已结束；请先重置再预览新的模型输入');
+ const input=currentPolicyInput(),turn=observer.begin(input,{preview:true});
+ try{observer.inspect(turn,await inspectInput(input));}catch(e){observer.error(turn,e.message);$('model-status').textContent=e.message;}
+}
+function beginModelRequest(input,indices){
+ const turn=observer.begin(input);observer.stage(input.proprioception.busy?'本地技能执行中 · 并行请求下一决策':'准备模型输入');
+ const captureTick=input.proprioception.tick,startedAt=performance.now();modelRequestCaptureTick=captureTick;modelRequestStartedAt=startedAt;modelRequestInFlight=true;advancing=true;
+ const promise=(async()=>{
+  let reply;
+  try{
+   observer.inspect(turn,await inspectInput(input));observer.stage(input.proprioception.busy?'本地执行器继续运行 · 等待下一决策':'等待模型响应 · 仿真继续运行');
+   const r=await fetch('/fire-demo-api/model-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+   if(!r.ok){const detail=await r.text();throw Error(`本地模型接口 HTTP ${r.status}：${detail.slice(0,600)}`);}reply=await r.json();
+  }catch(e){reply={ok:false,callId:null,latencyMs:null,error:e.message};}
+  finally{modelRequestInFlight=false;if(!episode.pending)advancing=false;sync();}
+  observer.reply(turn,reply);
+  return {reply,turn,input,indices,captureTick,responseTick:episode.tick,wallMs:performance.now()-startedAt};
+ })();
+ return promise;
+}
+function modelControls(){
+ $('pause-model').disabled=!modelActive;$('pause-model').textContent=modelActive&&pauseRequested?'继续连续运行':'每步后暂停';
+ $('step-model').disabled=!modelActive||!operatorWaiting;$('stop-model').disabled=!modelActive||stopRequested;
+}
+async function waitForOperator(){
+ while(pauseRequested&&!stopRequested){
+  operatorWaiting=true;observer.stage('已暂停 · 可逐步执行');modelControls();await new Promise(resolve=>{wakeModel=resolve;});wakeModel=null;operatorWaiting=false;modelControls();
+  if(stepPermit){stepPermit=false;break;}
+ }
+}
+async function modelBaseline(){
+ reset();policyKind='vlm';policy={decisions:[]};
+ modelActive=true;pauseRequested=false;stopRequested=false;stepPermit=false;modelRequestInFlight=false;modelRequestCaptureTick=null;modelControls();
+ const response=await fetch('/fire-demo-api/model-info?navigation='+$('navigation-mode').value);if(!response.ok)throw Error('无法读取本地模型配置');
+ const info=await response.json();modelRun={...info,startedAt:new Date().toISOString(),calls:[],stopReason:null,infrastructureFailure:false};
+ $('model-status').textContent=`${info.model} · 仅服务端持有凭据 · 正在采集图像`;await observe();let prefetchedDecision=null;
+ while(!episode.done){
+  await waitForOperator();
+  if(stopRequested&&prefetchedDecision){const abandoned=await prefetchedDecision;prefetchedDecision=null;const {inspection,outputText,...receipt}=abandoned.reply;modelRun.calls.push({...receipt,captureTick:abandoned.captureTick,responseTick:abandoned.responseTick,simulatedSecondsElapsed:Number(((abandoned.responseTick-abandoned.captureTick)*.05).toFixed(3)),simulationSpeed:Number($('speed').value),decisionTick:abandoned.responseTick,requestDuringLocalTask:Boolean(abandoned.input.proprioception.busy),discardReason:'operator-stop'});observer.executing(abandoned.turn,abandoned.reply.action,'supervisor');observer.executed(abandoned.turn,{ok:false,reason:'operator-stop-before-next-task'});}
+  let indices=lastPackets.map(p=>episode.observations.findLastIndex(o=>o.tick===p.tick&&o.sensorId===p.sensorId));
+  if(!prefetchedDecision&&episode.config.decisionLatency){episode.elapse(episode.config.decisionLatency);sync();await frame();if(episode.done)break;if(isVisual()){await observe();indices=lastPackets.map(p=>episode.observations.findLastIndex(o=>o.tick===p.tick&&o.sensorId===p.sensorId));}}
+  let publicInput=currentPolicyInput();
+  let reply=null,action,source='model',turn=null,envelope=null;
+  if(stopRequested){modelRun.stopReason='operator-stop';source='supervisor';action={type:'report',conclusion:'unresolved'};}
+  else if(modelRun.calls.length>=info.maxCallsPerEpisode){modelRun.stopReason='model-call-budget';source='supervisor';action={type:'report',conclusion:'unresolved'};}
+  else{
+   if(prefetchedDecision){envelope=await prefetchedDecision;prefetchedDecision=null;publicInput=envelope.input;indices=envelope.indices;}
+   else{envelope=await beginModelRequest(publicInput,indices);}
+   ({reply,turn}=envelope);surveyViews=[];const {inspection,outputText,...receipt}=reply;
+   modelRun.calls.push({...receipt,captureTick:envelope.captureTick,responseTick:envelope.responseTick,simulatedSecondsElapsed:Number(((envelope.responseTick-envelope.captureTick)*.05).toFixed(3)),simulationSpeed:Number($('speed').value),decisionTick:envelope.responseTick,requestDuringLocalTask:Boolean(publicInput.proprioception.busy),sourceTaskId:publicInput.proprioception.activeTask?.taskId??null});
+   if(episode.done){modelRun.stopReason='world-ended-during-model-call';modelRun.calls.at(-1).discardReason='world-ended-before-tool-execution';observer.executing(turn,{type:'report',conclusion:'unresolved'},'supervisor');observer.executed(turn,{ok:false,reason:'world-ended-before-tool-execution'});policy.decisions.push({tick:episode.tick,action:{type:'report',conclusion:'unresolved'},reason:'仿真在网络等待期间已结束；模型返回未执行'});break;}
+   if(reply.ok)action=reply.action;
+   else{modelRun.stopReason='model-call-failed';modelRun.infrastructureFailure=true;source='supervisor';action={type:'report',conclusion:'unresolved'};}
+  }
+  const proposalAgeTicks=Math.max(0,episode.tick-(envelope?.captureTick??episode.tick));
+  const proposalAgeLimit=action.type==='suppress'?600:40;
+  if(source==='model'&&reply?.ok&&['suppress','report'].includes(action.type)&&proposalAgeTicks>proposalAgeLimit){
+   modelRun.calls.at(-1).discardReason='stale-state-sensitive-proposal';observer.executing(turn,action,'supervisor');observer.executed(turn,{ok:false,reason:'proposal-too-old-reobserve-before-execution'});
+   policy.decisions.push({tick:episode.tick,action:structuredClone(action),reason:`本地执行器丢弃过期${action.type}提议（${(proposalAgeTicks*.05).toFixed(2)}秒）；重新采集观测`});
+   await observe();continue;
+  }
+  const proposedAction=structuredClone(action);let candidateRebinding=null;
+  if(source==='model'&&action.type==='moveTo'&&episode instanceof CandidateEpisode){
+   const rebound=rebindCandidateAction(action,publicInput.map?.candidates,episode.candidates());
+   if(rebound){action=rebound.action;if(rebound.rebound)candidateRebinding={from:rebound.from,to:rebound.to};}
+  }
+  const step={tick:envelope?.captureTick??episode.tick,executionTick:episode.tick,observationIndices:indices,proprioception:publicInput.proprioception,history:structuredClone(actionHistory.slice(-20)),action:structuredClone(action),source,modelCallId:reply?.callId??null};
+  if(candidateRebinding)step.proposedAction=proposedAction;
+  const simulatedWait=((episode.tick-lastPackets[0].tick)*.05).toFixed(2);
+  const rebindNote=candidateRebinding?` · 目标候选已从过期帧重定位（${candidateRebinding.from} → ${candidateRebinding.to}）`:'';
+  policy.decisions.push({tick:step.tick,action:step.action,reason:source==='model'?`模型工具提议 · 网络 ${reply.latencyMs} ms · 仿真等待推进 ${simulatedWait} s · ${reply.usage?.total_tokens??'未知'} tokens${rebindNote}`:`本地停止：${modelRun.stopReason}；此结束动作来自调度器，不是模型结论`});
+  if(turn)observer.executing(turn,action,source);observer.stage(source==='model'?'执行模型动作':'本地结束回合');
+  const localTool=await callLocalExecutor(action,{onProgress:async()=>{
+   const active=taskRuntime?.snapshot();if(active)turn&&observer.taskProgress(turn,active);
+   if(action.type==='survey')return;
+   if(prefetchedDecision||stopRequested||episode.done||modelRun.calls.length+1>=info.maxCallsPerEpisode)return;
+   await observe();if(episode.done)return;
+   const nextInput=currentPolicyInput(),nextIndices=lastPackets.map(p=>episode.observations.findLastIndex(o=>o.tick===p.tick&&o.sensorId===p.sensorId));
+   $('model-status').textContent=`${info.model} · 本地技能 ${nextInput.proprioception.activeTask?.type??'运行中'} · 请求下一步 ${modelRun.calls.length+1}/${info.maxCallsPerEpisode}`;
+   prefetchedDecision=beginModelRequest(nextInput,nextIndices);
+  }});step.localTool=localTool;step.result=structuredClone(localTool.result);policySteps.push(step);actionHistory.push({tick:step.tick,action:step.action,result:step.result,localTool:localTool.tool});
+  if(turn)observer.executed(turn,{...step.result,localTask:{taskId:localTool.taskId,status:localTool.status,startedTick:localTool.startedTick,finishedTick:localTool.finishedTick,maxDurationTicks:localTool.maxDurationTicks}});
+  $('model-status').textContent=`${info.model} · 已完成 ${modelRun.calls.length} 次请求 · 最近动作 ${action.type} · ${step.result?.reason??'已执行'}`;
+  if(!episode.done&&!prefetchedDecision&&(!lastPackets.length||lastPackets.some(p=>p.tick!==episode.tick)))await observe();
+ }
+ modelRun.finishedAt=new Date().toISOString();$('model-status').textContent=`${info.model} · ${modelRun.calls.length} 次请求 · 网络累计 ${(modelRun.calls.reduce((s,c)=>s+(c.latencyMs??0),0)/1000).toFixed(1)} s · ${modelRun.stopReason??'回合结束'}`;
+ modelActive=false;modelControls();observer.stage(modelRun.stopReason==='operator-stop'?'已按用户要求结束':'回合结束');
+ renderLog();verify();await save();return {caseId:$('scenario').value,path:lastSaved.path,outcome:episode.outcome,infrastructureFailure:modelRun.infrastructureFailure};
+}
+async function modelBatch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`模型运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;const r=await modelBaseline();batchResults.push(r);$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);if(r.infrastructureFailure)break;}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
+async function batch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;batchResults.push(await baseline());$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
+function controls(disabled){for(const id of ['navigation-mode','candidate-select','candidate-go','engine','script-run','scenario','baseline','reset','capture','wait','inspect','operate','suppress','verify','save','model-run','model-batch','batch','preview-input','local-perception-run'])$(id).disabled=disabled;for(const id of ['model-run','model-batch'])$(id).disabled=disabled||!serviceAvailable;$('local-perception-run').disabled=disabled||!localPerceptionAvailable;$('engine').disabled=disabled||$('navigation-mode').value!=='fixed';for(const id of ['script-run','baseline','batch','inspect','operate'])$(id).disabled=disabled||isVisual();$('candidate-go').disabled=disabled||!candidateCatalog?.candidates.length;$('cancel-batch').disabled=!loaded;$('stop-script').disabled=!scriptActive;modelControls();}
+async function guarded(fn){if(busy)return;busy=true;controls(true);try{await fn();}catch(e){runtimeErrors.push(e.stack??String(e));$('error').textContent=e.message;observer.stage('运行失败');console.error(e);}finally{busy=false;modelActive=false;controls(!loaded);}}
+$('pause-model').onclick=()=>{pauseRequested=!pauseRequested;stepPermit=false;modelControls();if(!pauseRequested)wakeModel?.();};
+$('step-model').onclick=()=>{stepPermit=true;wakeModel?.();};
+$('stop-model').onclick=()=>{scenePaused=false;$('pause-scene').textContent='暂停仿真';stopRequested=true;cancelRequested=true;cancelBatch=true;wakeModel?.();modelControls();$('model-status').textContent='正在取消当前有界任务；已发出的请求返回后保存回合，不再发起下一次请求。';};
+$('navigation-mode').onchange=()=>guarded(async()=>{if($('navigation-mode').value!=='fixed')$('engine').value='continuous';reset();await observe();await previewInput();});
+$('candidate-go').onclick=()=>guarded(async()=>{await manualAct({type:'moveTo',viewpoint:$('candidate-select').value});await observe();await previewInput();});
+$('engine').onchange=()=>guarded(async()=>{reset();await observe();await previewInput();});
+$('script-run').onclick=()=>guarded(scriptedDemo);
+$('preview-input').onclick=()=>guarded(previewInput);
+$('local-perception-run').onclick=()=>guarded(runLocalPerception);
+$('local-review-sensor').onchange=()=>guarded(drawLocalReview);
+$('save-local-review').onclick=()=>guarded(async()=>{const review=recordLocalReview();$('save-local-review').disabled=localPerceptionRuns.at(-1).humanEvidenceReview.records.length===2;await drawLocalReview();return review;});
+$('baseline').onclick=()=>guarded(baseline);$('reset').onclick=()=>guarded(async()=>{reset();await observe();await previewInput();});$('scenario').onchange=()=>guarded(async()=>{reset();await observe();await previewInput();});
+$('batch').onclick=()=>guarded(batch);$('cancel-batch').onclick=()=>{cancelBatch=true;};
+$('model-run').onclick=()=>guarded(modelBaseline);$('model-batch').onclick=()=>guarded(modelBatch);
+$('capture').onclick=()=>guarded(observe);$('wait').onclick=()=>guarded(async()=>{await manualAct({type:'wait',duration:3});await observe();});
+for(const v of ['inspect','operate'])$(v).onclick=()=>guarded(async()=>{const c=episode instanceof CandidateEpisode?episode.candidates().candidates.find(c=>c.target===(episode.kitchen?'stove':'tv')&&c.role===(v==='inspect'?'observe':'work')):null;if(episode instanceof CandidateEpisode&&!c)throw Error('当前没有合适的候选位置');await manualAct({type:'moveTo',viewpoint:c?.id??v});await observe();await previewInput();});
+$('suppress').onclick=()=>guarded(async()=>{await manualAct({type:'suppress',target:episode.kitchen?'stove':'tv',duration:5});await observe();});$('verify').onclick=()=>guarded(verify);$('save').onclick=()=>guarded(save);
+async function main(){
+ $('scenario').innerHTML=DEVELOPMENT.map(c=>`<option value="${c.id}">${c.id} ${c.label}</option>`).join('');
+ controls(true);candidateGeometry=await fetch('/fire-demo-data/candidate-geometry.json').then(r=>r.json());nav=new Navigation(await fetch('/fire-demo-data/navigation.json').then(r=>r.json()));
+ const depthBytes=await fetch('/fire-demo-data/visual-geometry.bin').then(r=>r.arrayBuffer()),depthMeta=await fetch('/fire-demo-data/visual-geometry.json').then(r=>r.json());
+ const depthHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',depthBytes)),v=>v.toString(16).padStart(2,'0')).join('');if(depthHash!==depthMeta.sha256)throw Error('visual geometry checksum mismatch');depthGeometry=new VisualGeometry(depthBytes,depthMeta);
+ room=await new Promise((resolve,reject)=>app.assets.loadFromUrl('/fire-demo-apartment/Qiju80_Flat_v04.glb','container',(e,a)=>e?reject(e):resolve(a.resource.instantiateRenderEntity())));app.root.addChild(room);
+ for(const component of room.findComponents('render'))for(const instance of component.meshInstances)materialRows.push({instance,original:instance.material,tag:tag(component.entity)});
+ for(const instance of screen.render.meshInstances)materialRows.push({instance,original:screenMaterial,tag:'other'});
+ volume=await createVolume(app,'/fire-demo-data/volume',p=>{$('status').textContent=`载入三维烟火 ${Math.round(p*100)}%`;});
+ rig=new Go2MeshRig(app,app.root,new Go2VisualAssetCache(app),'official-mesh');while(rig.getStatus().phase==='loading')await frame();
+ try{const r=await fetch('/fire-demo-api/model-info?navigation='+$('navigation-mode').value);serviceAvailable=r.ok&&Boolean((await r.json()).model);}catch{serviceAvailable=false;}
+ try{const r=await fetch('/fire-demo-api/local-perception-info'),info=await r.json();localPerceptionAvailable=r.ok&&info.available;$('local-perception-status').textContent=localPerceptionAvailable?`本地感知可用 · ${info.model} · 权重 ${info.checkpoint} · 尚未推理`:'本地感知不可用 · 检查本机 Python 与模型权重';}catch{localPerceptionAvailable=false;$('local-perception-status').textContent='本地感知服务不可用';}
+ $('service-status').textContent=serviceAvailable?'本地网关就绪 · 点击「运行模型闭环」后才请求远端模型':'远端多模态模型服务未连接，可运行本地感知或离线案例';loaded=true;reset();await observe();await previewInput();controls(false);
+ window.episodeDiagnostics={get visualSelection(){return visualSelection},get grounding(){return episode.lastGrounding??null},get observationId(){return episode.visualObservation?.id??null},get candidates(){return candidateCatalog},get selectedCandidate(){return selectedCandidate},get serviceAvailable(){return serviceAvailable},get localPerceptionAvailable(){return localPerceptionAvailable},get localPerceptionRuns(){return structuredClone(localPerceptionRuns)},get spectator(){return orbit.pose()},get sensorPose(){return {fixed:poseFor('fixed'),robot:poseFor('robot')}},get paused(){return scenePaused},get state(){return episode.state()},get packets(){return lastPackets.map(({image,...p})=>p)},get events(){return episode.events},get decisions(){return policy?.decisions??[]},get saved(){return lastSaved},get ready(){return loaded&&!busy},get validation(){return $('validation').textContent},get errors(){return runtimeErrors},get materialTags(){return materialRows.reduce((a,r)=>(a[r.tag]=(a[r.tag]??0)+1,a),{})}};
+}
+main().catch(e=>{runtimeErrors.push(e.stack??String(e));$('error').textContent=e.message;console.error(e);});

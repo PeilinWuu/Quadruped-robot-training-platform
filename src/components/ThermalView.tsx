@@ -12,7 +12,7 @@ export function ThermalView() {
       const node=canvas.current, frame=thermalPreview.frame
       if(!node) return
       const context=node.getContext('2d')!
-      if(!frame) {context.clearRect(0,0,node.width,node.height);setLabel(thermalPreview.error??'等待 GS 场景和温度数据');return}
+      if(!frame) {context.clearRect(0,0,node.width,node.height);setHeat('');setLabel(thermalPreview.error??'等待 GS 场景和温度数据');return}
       node.width=frame.width;node.height=frame.height
       const pixels=context.createImageData(frame.width,frame.height)
       for(let i=0;i<frame.values.length;i++) {
@@ -20,7 +20,7 @@ export function ThermalView() {
         pixels.data.set([...color,255],i*4)
       }
       context.putImageData(pixels,0,0)
-      setLabel(`${thermalPreview.cameraMode} · ${frame.width}×${frame.height} · ${thermalPreview.tracks} 处热源`)
+      setLabel(`${thermalPreview.cameraMode} · ${frame.width}×${frame.height} · ${frame.sourceLabel??`${thermalPreview.tracks} 处热源`}${frame.playbackSeconds===undefined?'':` · ${frame.playbackSeconds.toFixed(1)} 秒`}`)
     }
     draw();return thermalPreview.subscribe(draw)
   },[palette])

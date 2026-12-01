@@ -215,7 +215,7 @@ export class FireVolumeRuntime {
   private readonly companionVolumes = new Map<FirePlaybackService, FireVolumeRuntime>()
   private readonly app: Application
   private readonly camera: Entity
-  private readonly layer: Layer
+  readonly layer: Layer
   private readonly entity: Entity
   private material: ShaderMaterial
   private smoke0: Texture | null = null

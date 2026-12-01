@@ -13,6 +13,8 @@ import type { GroundPlane } from '../../services/robot-motion-playback/groundPla
 export const MAX_SCENE_BYTES = 50 * 1024 * 1024
 
 export type SceneSource =
+  | {kind:'room-fire-scene';displayName:string;orientation?:SceneOrientation}
+
   | {
       kind: 'managed-scene'
       id: string

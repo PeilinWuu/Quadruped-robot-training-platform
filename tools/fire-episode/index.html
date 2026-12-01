@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>火情处置 · 实时观察台</title><link rel="stylesheet" href="./observer.css"></head>
+<body>
+<header><div><span class="eyebrow">INDOOR FIRE RESPONSE / OBSERVER</span><h1>火情处置 · 实时观察台</h1><p>看见机器人怎样观察、行动，再确认每一步的依据。</p></div><span class="badge" id="observer-stage">正在载入</span></header>
+<div class="command-bar">
+ <label>开发情景 <select id="scenario" aria-label="开发情景"></select></label>
+ <button class="primary" id="model-run">运行模型闭环</button><button id="pause-model" disabled>每步后暂停</button><button id="step-model" disabled>执行下一步</button><button id="stop-model" disabled>结束本回合</button>
+ <label>速度 <select id="speed"><option value="1" selected>1×</option><option value="4">4×</option><option value="10">10×</option></select></label>
+ <button id="reset">重置</button>
+</div>
+<main>
+ <section class="scene-column">
+  <div class="section-heading"><h2>实时摄像头</h2><span id="live-status" class="note">随动作更新 · 决策采集时短暂停留</span></div>
+  <div class="camera-grid">
+   <article class="panel camera-card"><div class="camera-title"><span><i class="dot"></i>室内固定摄像头 · RGB</span><button data-zoom="fixed" aria-label="放大固定摄像头">放大</button></div><canvas id="live-fixed" width="960" height="540" aria-label="室内固定摄像头实时画面"></canvas><p id="live-fixed-caption" class="camera-caption">等待场景载入</p></article>
+   <article class="panel camera-card"><div class="camera-title"><span><i class="dot"></i>机器狗第一视角 · RGB</span><button data-zoom="robot" aria-label="放大机器狗第一视角">放大</button></div><canvas id="live-robot" width="960" height="540" aria-label="机器狗第一视角实时画面"></canvas><p id="live-robot-caption" class="camera-caption">相机高度 0.50 m</p></article>
+   <article class="panel camera-card"><div class="camera-title"><span><i class="dot thermal"></i>机器狗第一视角 · 热像</span><button data-zoom="thermal" aria-label="放大机载热像">放大</button></div><canvas id="live-thermal" width="960" height="540" aria-label="机载相对热像实时画面"></canvas><p id="live-thermal-caption" class="camera-caption">合成相对表面热状态，非摄氏温度</p><div class="legend"><span>相对冷</span><div class="gradient"></div><span>相对热</span></div></article>
+   <article class="panel body execution"><h2>执行状态</h2><div class="metrics"><span id="time">t = 0.00 s</span><span id="resource">资源</span><span id="pose">位置</span><span id="phase">待机</span></div><p id="status">正在准备场景…</p><p id="error" role="alert"></p><div id="outcome"></div><h3>动作记录</h3><div id="log">等待场景载入</div></article>
+  </div>
+  <p class="note boundary">实时画面供你观察；模型仅在决策点接收右侧的同步快照。三路实时预览轮流刷新，各自标注仿真时间。网络等待和手动暂停期间，仿真时间不推进。</p>
+  <section class="panel body"><h2>回合控制</h2><p id="model-status" class="note">每轮发送三路有效图像、公开机器人状态和最近动作历史。</p><div class="toolbar"><button id="preview-input">查看当前输入（不调用模型）</button><button id="baseline">运行规则闭环</button><button id="capture">重新采集三路快照</button></div>
+   <details><summary>手动检查与批量实验</summary><div class="toolbar"><button id="wait">推进 3 秒</button><button id="inspect">到观察点</button><button id="operate">到作业点</button><button id="suppress">模拟处置 5 秒</button><button id="verify">校验回放</button><button id="save">保存日志与图像</button></div><div class="toolbar"><button id="batch">运行 12 个规则回合</button><button id="model-batch">运行 12 个模型回合</button><button id="cancel-batch">本回合后停止批次</button></div><p class="note">批量模型实验会产生实际调用。6 个保留条件不在此入口运行；尚未训练高层策略。</p><pre id="batch-status">尚未运行</pre></details>
+   <details><summary>仿真说明与回放校验</summary><p class="note">热像为独立渲染的几何表面相对热状态，保留家具遮挡。机器人采用平地运动学；处置是抽象技能。模型读取图像，规则基线读取图像统计；两者都不接收隐藏火情评分。</p><pre id="validation">尚未校验</pre></details>
+  </section>
+ </section>
+ <aside class="panel inspector">
+  <div class="inspector-heading"><div><span class="eyebrow">MODEL I/O</span><h2>模型输入与输出</h2></div><label class="follow"><input id="follow-turn" type="checkbox" checked>跟随最新</label></div>
+  <div class="turn-nav"><button id="previous-turn" aria-label="上一轮">←</button><select id="turn-select" aria-label="选择决策轮次"><option>尚无模型请求</option></select><button id="next-turn" aria-label="下一轮">→</button></div>
+  <div class="inspector-scroll"><p id="turn-summary" class="note" aria-live="polite">运行模型，或点击“查看当前输入”。</p><div id="turn-meta" class="note"></div>
+   <h3>本轮输入快照</h3><div class="snapshots"><figure><img id="fixed-image" alt="本轮固定摄像头输入快照"><figcaption id="fixed-caption">固定 RGB · 未采集</figcaption></figure><figure><img id="robot-image" alt="本轮机载 RGB 输入快照"><figcaption id="robot-caption">机载 RGB · 未采集</figcaption></figure><figure><img id="thermal-image" alt="本轮机载热像输入快照"><figcaption id="thermal-caption">热像 · 未采集</figcaption></figure></div>
+   <h3>输入摘要</h3><pre id="input-summary">尚无输入</pre>
+   <details><summary>系统提示词（实际发送文本）</summary><pre id="system-prompt">尚未读取</pre></details>
+   <details><summary>公开状态与历史（实际发送文本）</summary><pre id="input-json">尚无输入</pre></details>
+   <details><summary>请求参数与图片校验</summary><pre id="request-meta">尚无请求</pre></details>
+   <h3>模型输出原文</h3><pre id="model-output" class="output">等待模型响应</pre><p class="note">显示服务返回的最终消息，不生成或补写模型思考过程。</p>
+   <h3>实际执行与回执</h3><pre id="execution-output">尚未执行</pre>
+  </div>
+ </aside>
+</main>
+<canvas id="scene" width="960" height="540" aria-hidden="true"></canvas>
+<dialog id="image-dialog"><div class="dialog-header"><span id="image-title"></span><button id="close-image">关闭</button></div><img id="expanded-image" alt="放大的相机画面"></dialog>
+<script type="module" src="./viewer.mjs"></script>
+</body></html>

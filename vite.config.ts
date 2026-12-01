@@ -4,6 +4,7 @@ import { copyFile, lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fireDemoPlugin } from './tools/fire-episode/demo-plugin.mjs'
 
 const PRODUCTION_PUBLIC_ASSETS = ['favicon.svg', 'icons.svg'] as const
 const PRODUCTION_ROBOT_MOTION_ASSETS = [
@@ -13,6 +14,8 @@ const PRODUCTION_ROBOT_MOTION_ASSETS = [
   'robot-motion/solo8_walk/LICENSE.txt',
 ] as const
 const PRODUCTION_GROUND_COLLISION_ASSETS = [
+  'mesh-collision/office_01-v5/metadata.json',
+  'mesh-collision/office_01-v5/collider.bin',
   'ground-collision/office_01/metadata.json',
   'ground-collision/office_01/floor_height.bin',
   'ground-collision/office_01/valid_mask.bin',
@@ -141,24 +144,27 @@ async function findSogFiles(directory: string): Promise<string[]> {
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const sceneDataRoot = env.GS_SCENE_DATA_ROOT || 'D:/interiorgs_data/office_01'
-  const bundleFirePlayback = env.BUNDLE_FIRE_PLAYBACK !== '0'
+  const bundleFirePlayback = env.BUNDLE_FIRE_PLAYBACK === '1'
   return {
     publicDir: command === 'serve' ? 'public' : false,
     plugins: [
       react(),
+      fireDemoPlugin(),
       developmentFirePlaybackAssets('/fire-playback', resolve(sceneDataRoot, 'fire_playback')),
       developmentFirePlaybackAssets('/fire-playback-v2', resolve(sceneDataRoot, 'fire_playback_v2')),
       developmentFirePlaybackAssets('/fire-playback-room', resolve(sceneDataRoot, 'fire_playback_room')),
       productionPublicAssets(sceneDataRoot, bundleFirePlayback),
     ],
+    build: { rollupOptions: { input: { main: resolve('index.html'), fireDemo: resolve('tools/fire-episode/demo.html') } } },
     server: {
+      host: '127.0.0.1',
       port: 5173,
       strictPort: true,
       proxy: {
         '/api': 'http://localhost:3001',
       },
       watch: {
-        ignored: ['**/src-tauri/**'],
+        ignored: ['**/src-tauri/**', '**/outputs/fire_app_demo/**'],
       },
     },
   }

@@ -61,6 +61,7 @@ npm run dev
 | 人工验收 | [测试与验收](docs/TESTING.md) |
 | 排查启动、文件锁、资源缺失 | [故障排查](docs/TROUBLESHOOTING.md) |
 | 查看已知限制与研究方向 | [路线图](docs/ROADMAP.md) |
+| 继续当前桌椅材料燃烧开发 | [燃烧开发入口](docs/FIRE_DEVELOPMENT.md) |
 | 查阅专项设计、历史审计 | [文档索引](docs/README.md) |
 
 ## 目录

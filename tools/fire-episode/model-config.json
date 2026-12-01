@@ -1,0 +1,11 @@
+{
+  "baseUrl": "https://yuzapi.fun",
+  "model": "gpt-6-luna",
+  "apiStyle": "chat-completions",
+  "reasoningEffort": "low",
+  "maxCompletionTokens": 1024,
+  "timeoutMs": 60000,
+  "maxCallsPerEpisode": 36,
+  "maxCallsPerServerSession": 450,
+  "latencyMode": "fixed-suite-delay; wall latency measured separately"
+}

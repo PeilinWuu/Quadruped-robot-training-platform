@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>处置前后 · 证据复盘</title><link rel="stylesheet" href="/context-review.css"></head>
+<body>
+<header><div><span class="eyebrow">FIRE RESPONSE / EVIDENCE REVIEW</span><h1>处置前后 · 证据复盘</h1><p>把实际动作与它前后的画面放在一起，检查哪些证据还不够。</p></div><span class="badge">离线复盘 · 不调用模型</span></header>
+<div class="metrics" id="metrics">正在核对数据…</div>
+<nav aria-label="复盘筛选">
+ <label>策略 <select id="kind"><option value="vlm">多模态模型</option><option value="rule">规则基线</option><option value="all">全部</option></select></label>
+ <label>关注问题 <select id="filter"><option value="all">全部决策</option><option value="extra">源停止后追加处置</option><option value="unreachable">不可达移动</option><option value="missing">当前热像缺帧</option></select></label>
+ <label>回合 <select id="run"></select></label><button id="previous" aria-label="上一步">← 上一步</button><select id="step" aria-label="决策步骤"></select><button id="next" aria-label="下一步">下一步 →</button>
+</nav>
+<p class="boundary">下面新增的历史上下文尚未送入原模型。右侧动作来自原始回合，不能据此判断新方案是否改善了策略。</p>
+<p id="error" role="alert"></p>
+<main>
+ <section class="evidence"><div class="section-title"><h2>模型可用的观测</h2><span id="cost"></span></div><p id="timing" class="muted"></p><div id="frames"></div>
+  <details class="panel"><summary>新增上下文 JSON（拟议输入，无评估真值）</summary><pre id="context"></pre></details>
+ </section>
+ <aside>
+  <section class="panel"><span class="eyebrow">RECORDED ACTION</span><h2>本步实际执行</h2><p id="actual-action" class="action"></p><p id="receipt"></p><p id="action-time" class="muted"></p></section>
+  <section class="panel"><h2>执行事实记录</h2><div id="ledger"></div><details><summary>展开完整动作记录</summary><pre id="ledger-json"></pre></details></section>
+  <section class="panel review"><h2>人工审核</h2><p class="muted">先看画面，再作判断。审核保存在当前浏览器，可导出；不会自动成为训练标签。</p>
+   <label>证据是否足够 <select id="evidence-label"><option value="unreviewed">尚未审核</option><option value="sufficient">足以支持当前动作或结论</option><option value="insufficient">证据不足，需要补充</option><option value="uncertain">我也无法判断</option></select></label>
+   <label>动作评价 <select id="action-label"><option value="unreviewed">尚未审核</option><option value="reasonable">合理选择之一</option><option value="questionable">需要纠正</option><option value="uncertain">无法判断</option></select></label>
+   <label>依据与建议 <textarea id="review-note" rows="3" placeholder="引用画面的时刻、变化或遮挡；不要只抄评分结果。"></textarea></label>
+   <button id="save-review">保存本步审核</button><button id="export-review">导出审核 JSON</button><p id="review-status" class="muted" aria-live="polite"></p>
+  </section>
+  <details class="panel privileged"><summary>独立评估信息（不属于模型输入）</summary><p>筛选中的“源停止后追加处置”来自事后真值审查，不代表模型当时能够知道。</p><pre id="audit"></pre></details>
+ </aside>
+</main>
+<dialog id="zoom"><button id="close-zoom">关闭</button><p id="zoom-title"></p><img id="zoom-image" alt="放大观测"></dialog>
+<footer id="footer"></footer>
+<script type="module" src="/context-review.mjs"></script>
+</body></html>

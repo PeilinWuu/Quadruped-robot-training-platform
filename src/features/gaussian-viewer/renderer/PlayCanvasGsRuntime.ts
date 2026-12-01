@@ -1,3 +1,5 @@
+import {RoomFireRuntime} from '../room-fire/RoomFireRuntime'
+import {roomFireService,fireAsset} from '../../../services/room-fire/roomFireService'
 import { GaussianDepthCapture } from '../depth/GaussianDepthCapture'
 import { gsDepthPreview } from '../depth/gsDepthPreview'
 import { thermalPreview } from '../thermal/thermalPreview'
@@ -13,6 +15,7 @@ import {
   GSplatResourceBase,
   Picker,
   Layer,
+  Mat4,
   RenderPass,
   Quat,
   RESOLUTION_FIXED,
@@ -69,6 +72,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export function sceneSourceUrl(source: SceneSource): string {
+  if(source.kind==='room-fire-scene')return fireAsset('scene.sog')
   if (source.kind === 'dev-public-url') {
     if (!import.meta.env.DEV) throw new SceneLoadError('UNSUPPORTED_SCENE_SOURCE')
     const resolved = new URL(source.url, window.location.href)
@@ -118,6 +122,7 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
   private environmentOverlay: EnvironmentOverlayRuntime | null = null
   private removeFireFocusListener: (() => void) | null = null
   private stepDemo:StepDemoRuntime|null=null
+  private roomFire:RoomFireRuntime|null=null
   private fireVolume: FireVolumeRuntime | null = null
   private depthPass: RenderPass | null = null
   private depthCapture: GaussianDepthCapture | null = null
@@ -211,9 +216,28 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
       })
       robotMotionPlaybackService.movementConstraint = (start,end,yaw) => this.robotOverlay ? constrainRobotMovement(this.robotOverlay.alignmentRoot,start,end,yaw) : end
       robotMotionPlaybackService.turnConstraint = (position,start,end) => this.robotOverlay ? constrainRobotTurn(this.robotOverlay.alignmentRoot,position,start,end) : end
+      robotCollisionService.testSpawn = () => {
+        if(!this.robotOverlay||!this.sceneEntity||this.stepDemo?.active||!robotCollisionService.mesh)return
+        const inverse=new Mat4().copy(this.robotOverlay.alignmentRoot.getLocalTransform()).invert()
+        const position=inverse.transformPoint(new Vec3(.6878135376,.30,5.603022461))
+        const direction=inverse.transformVector(new Vec3(0,0,1))
+        robotMotionPlaybackService.relocate(position.x,position.z,Math.atan2(-direction.z,direction.x))
+        robotMotionPlaybackService.setKeyboardEnabled(true)
+        robotMotionPlaybackService.play()
+        robotCollisionService.blocked=null;robotCollisionService.notify()
+        this.setRobotFirstPerson(false)
+        const world=this.sceneEntity.getWorldTransform()
+        this.cameraController?.framePose(world.transformPoint(new Vec3(1.7,1.7,4.3)),world.transformPoint(new Vec3(.688,.3,6)))
+      }
       this.picker = new Picker(app, 1, 1, true)
       this.environmentOverlay = new EnvironmentOverlayRuntime(app)
       this.fireVolume = new FireVolumeRuntime(app, camera, this.depthCapture)
+      this.roomFire = new RoomFireRuntime(app,camera,this.fireVolume.layer,this.depthCapture,this.canvas)
+      roomFireService.bridge={
+        load:async()=>{firePlaybackService.pause();await this.loadScene({kind:'room-fire-scene',displayName:'office_01 · Houdini 室内火场'});await this.roomFire!.load();roomFireService.focus('wide')},
+        seek:t=>this.roomFire?.seek(t),clear:()=>this.roomFire?.clear(),
+        focus:view=>{this.setRobotFirstPerson(false);const poses:Record<string,[number[],number[]]>={wide:[[6.3,2.1,6.25],[1.65,1.15,2.9]],table:[[4.8,1.8,5.15],[2.9,.95,3.4]],cabinet:[[.65,1.65,4.1],[-2.05,1.,2.]]};const [p,t]=poses[view]??poses.wide;this.cameraController?.framePose(new Vec3(...p),new Vec3(...t))}
+      }
       this.removeFireFocusListener = firePlaybackService.onFocus((metadata) => {
         const lo = metadata.grid.worldLower; const hi = metadata.grid.worldUpper
         const center = new Vec3((lo[0]+hi[0])*.5, (lo[2]+hi[2])*.5, -(lo[1]+hi[1])*.5)
@@ -520,6 +544,8 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
       throw new SceneLoadError('SCENE_NOT_READY')
     }
     const quaternion = normalizeQuaternion(orientation.quaternion)
+    // The cached fire is coupled to office_01's original world coordinates.
+    this.roomFire?.clear()
     this.sceneEntity.setLocalRotation(new Quat(...quaternion))
     this.robotOverlay?.setSceneOrientation(quaternion)
     this.frameLoadedScene(this.sceneAsset)
@@ -571,6 +597,7 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
     this.stepDemo?.dispose();this.stepDemo=null
     robotMotionPlaybackService.movementConstraint = null
     robotMotionPlaybackService.turnConstraint = null
+    robotCollisionService.testSpawn = null
     robotCollisionService.setScene(false)
     this.disposed = true
     this.activeRendering = false
@@ -608,6 +635,7 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
     this.environmentOverlay?.dispose()
     this.environmentOverlay = null
     this.removeFireFocusListener?.(); this.removeFireFocusListener = null
+    this.roomFire?.dispose();this.roomFire=null
     this.fireVolume?.dispose()
     this.fireVolume = null
     this.removeMotionPoseListener?.()
@@ -817,6 +845,7 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
   }
 
   private releaseLoadedScene(): void {
+    this.roomFire?.clear(roomFireService.state.phase==='loading')
     this.depthCapture?.clear()
     this.sceneEntity?.destroy()
     this.sceneEntity = null
@@ -879,9 +908,10 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
     if (!this.activeRendering || this.status.contextLost) return
     const state = firePlaybackService.getState()
     const fireVisible = firePlaybackService.quality !== 'off' && ['ready', 'playing', 'paused'].includes(state.phase)
-    const needsGpu = fireVisible && (firePlaybackService.depthOcclusion || (state.sceneMode === 'room' && firePlaybackService.atmosphereEnabled))
+    const needsGpu = !!this.roomFire?.active || (fireVisible && (firePlaybackService.depthOcclusion || (state.sceneMode === 'room' && firePlaybackService.atmosphereEnabled)))
     this.depthCapture?.renderGpu(this.status.sceneLoaded === true && (needsGpu || gsDepthPreview.enabled || thermalPreview.enabled), needsGpu)
     this.fireVolume?.syncDepth()
+    this.roomFire?.syncDepth()
   }
 
   private readonly handleFrameEnd = (): void => {
@@ -908,6 +938,7 @@ export class PlayCanvasGsRuntime implements ViewerRuntime {
     robotMotionPlaybackService.update(deltaSeconds)
     this.applyRobotCameraPose()
     this.fireVolume?.update(deltaSeconds)
+    this.roomFire?.update(deltaSeconds)
     if(this.sceneEntity)this.stepDemo?.draw(this.sceneEntity)
     if(this.app && this.sceneEntity && this.robotOverlay) drawCollisionOverlay(this.app,this.sceneEntity,this.robotOverlay.alignmentRoot,this.robotOverlay.getCollisionPosition(),this.robotOverlay.getCollisionHeading())
   }

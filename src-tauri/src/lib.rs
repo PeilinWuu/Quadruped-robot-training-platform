@@ -1,3 +1,4 @@
+mod fire;
 mod auth;
 mod scenes;
 mod simulation;
@@ -8,16 +9,20 @@ pub fn run() {
     let application = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("scene", scenes::protocol::handle)
+        .register_asynchronous_uri_scheme_protocol("fire", fire::protocol)
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             let auth_state = auth::AuthState::initialize(app_data_dir.clone())?;
             let scene_state = scenes::SceneState::initialize(app_data_dir)?;
             app.manage(simulation::SimulationManager::new());
             app.manage(auth_state);
+            app.manage(fire::FireState::default());
             app.manage(scene_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            fire::fire_assets_status,
+            fire::fire_infer,
             auth::auth_current_user,
             auth::auth_register,
             auth::auth_login,
@@ -57,6 +62,7 @@ pub fn run() {
 
     application.run(|app, event| match event {
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+            if let Some(state)=app.try_state::<fire::FireState>() { state.shutdown(); }
             if let Some(manager) = app.try_state::<simulation::SimulationManager>() {
                 manager.shutdown_for_exit();
             }

@@ -1,0 +1,62 @@
+import * as pc from 'playcanvas';
+const vertex=`attribute vec3 aPosition;uniform mat4 matrix_model;uniform mat4 matrix_viewProjection;varying vec3 vWorld;
+void main(){vec4 p=matrix_model*vec4(aPosition,1.);vWorld=p.xyz;gl_Position=matrix_viewProjection*p;}`;
+const fragment=`precision highp float;
+#include "screenDepthPS"
+varying vec3 vWorld;uniform vec3 view_position;uniform vec3 uLower;uniform vec3 uUpper;uniform vec3 uGrid;uniform vec3 uScales;
+uniform sampler2D uA;uniform sampler2D uB;uniform sampler2D uRamp;uniform vec2 uResolution;uniform vec2 uColorRange;
+uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;
+vec4 sampleField(sampler2D tex,vec3 uv){
+ vec3 p=clamp(uv*uGrid-.5,vec3(0.),uGrid-1.),b=floor(p),f=fract(p);vec4 value=vec4(0.);
+ for(int z=0;z<2;z++)for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+  vec3 o=vec3(float(x),float(y),float(z)),q=min(b+o,uGrid-1.),w=mix(1.-f,f,o);
+  vec4 v=texture2D(tex,vec2((q.x+.5)/uGrid.x,(q.z*uGrid.y+q.y+.5)/(uGrid.y*uGrid.z)));
+  value+=vec4(v.rgb*v.rgb*uScales,v.a)*w.x*w.y*w.z;
+ }return value;
+}
+void main(){
+ vec3 rd=normalize(vWorld-view_position),safe=sign(rd+vec3(1e-10))*max(abs(rd),vec3(1e-6));
+ vec3 a=(uLower-view_position)/safe,b=(uUpper-view_position)/safe,lo=min(a,b),hi=max(a,b);
+ float start=max(0.,max(lo.x,max(lo.y,lo.z))),end=min(hi.x,min(hi.y,hi.z));
+ float depth=getLinearScreenDepth(gl_FragCoord.xy/uResolution);
+ end=min(end,depth/max(-(matrix_view*vec4(rd,0.)).z,1e-5)-.001);
+ if(end<=start)discard;
+ float ds=(end-start)/96.,T=1.;vec3 L=vec3(0.);
+ for(int i=0;i<96;i++){
+  vec3 p=view_position+rd*(start+(float(i)+.5)*ds),uv=(p-uLower)/(uUpper-uLower);
+  vec4 s=mix(sampleField(uA,uv),sampleField(uB,uv),uMix);
+  float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
+  vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
+  L+=T*color*flame*uIntensity*ds;
+  T*=exp(-(density+flame*.4)*ds);if(T<.005)break;
+ }
+ vec3 display=pow(vec3(1.)-exp(-L),vec3(1./2.2));
+ gl_FragColor=vec4(vec3(.18,.19,.20)*(1.-T)+display,1.-T);
+}`;
+export async function createVolume(app,base,progress=()=>{}){
+ const meta=await fetch(base+'/metadata.json').then(r=>r.json()),[w,h,d]=meta.dimensions;
+ if(h*d>app.graphicsDevice.maxTextureSize)throw Error('volume atlas too large');
+ const frames=[];
+ for(const frame of meta.frames){
+  const r=await fetch(base+'/'+frame.file);if(!r.ok)throw Error('missing '+frame.file);
+  const b=await r.arrayBuffer(),hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(v=>v.toString(16).padStart(2,'0')).join('');
+  if(hash!==frame.sha256||b.byteLength!==w*h*d*4)throw Error('volume checksum mismatch');
+  frames.push(new Uint8Array(b));progress(frames.length/meta.frames.length);
+ }
+ const textures=[0,1].map(i=>new pc.Texture(app.graphicsDevice,{name:'TV Pyro '+i,width:w,height:h*d,format:pc.PIXELFORMAT_RGBA8,mipmaps:false,minFilter:pc.FILTER_NEAREST,magFilter:pc.FILTER_NEAREST,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE}));
+ const ramp=new pc.Texture(app.graphicsDevice,{name:'TV Pyro color',width:256,height:1,format:pc.PIXELFORMAT_RGBA8,mipmaps:false,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR});
+ const data=ramp.lock();meta.pyroLook.colorRamp.forEach((c,i)=>{for(let j=0;j<3;j++)data[i*4+j]=Math.round(Math.min(1,c[j])*255);data[i*4+3]=255;});ramp.unlock();
+ const mat=new pc.ShaderMaterial({uniqueName:'episode-tv-volume',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:vertex,fragmentGLSL:fragment});
+ mat.blendType=pc.BLEND_PREMULTIPLIED;mat.cull=pc.CULLFACE_FRONT;mat.depthTest=false;mat.depthWrite=false;
+ for(const [key,v] of Object.entries({uLower:meta.worldLower,uUpper:meta.worldUpper,uGrid:meta.dimensions,uScales:meta.fieldScales,uRamp:ramp,uColorRange:meta.pyroLook.colorRange,uDensity:meta.pyroLook.densityScale,uIntensity:meta.pyroLook.intensityScale}))mat.setParameter(key,v);
+ const entity=new pc.Entity('TV cached Pyro');entity.addComponent('render',{type:'box',material:mat});entity.enabled=false;
+ entity.setPosition(...meta.worldLower.map((v,i)=>(v+meta.worldUpper[i])/2));entity.setLocalScale(...meta.worldLower.map((v,i)=>meta.worldUpper[i]-v));app.root.addChild(entity);
+ const indices=[-1,-1];
+ return {entity,meta,update(fields){
+   const pos=Math.min(frames.length-1,fields.sourceTime*meta.fps),a=Math.floor(pos),b=Math.min(a+1,frames.length-1);
+   [a,b].forEach((idx,i)=>{if(indices[i]!==idx){textures[i].lock().set(frames[idx]);textures[i].unlock();indices[i]=idx;}});
+   mat.setParameter('uA',textures[0]);mat.setParameter('uB',textures[1]);mat.setParameter('uMix',pos-a);
+   mat.setParameter('uSmoke',fields.smoke);mat.setParameter('uFlame',fields.flame);mat.setParameter('uResolution',[app.graphicsDevice.width,app.graphicsDevice.height]);
+   entity.enabled=fields.smoke>1e-4||fields.flame>1e-4;
+ }};
+}

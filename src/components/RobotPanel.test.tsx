@@ -24,7 +24,8 @@ describe('RobotPanel motion playback fields', () => {
   })
   it('states that dynamics are unavailable and real Go2 is not connected', () => {
     const html = renderToStaticMarkup(<RobotPanelContent motion={motion} pose={pose}/>)
-    expect(html).toContain('不运行 MuJoCo、MPC、逆运动学或碰撞求解')
+    expect(html).toContain('不运行 MuJoCo、MPC、逆运动学或接触动力学')
+    expect(html).toContain('Mesh 包络拦截运动')
     expect(html).toContain('关节速度、力矩、足端接触力、虚拟 IMU 和碰撞状态')
     expect(html).toContain('实体 Go2 尚未连接')
   })

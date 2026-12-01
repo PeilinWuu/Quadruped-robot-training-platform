@@ -1,0 +1,5 @@
+# Uses the existing fire_gaussian_win CUDA PyTorch environment via --system-site-packages.
+ultralytics==8.3.221
+ultralytics-thop==2.2.2
+polars==1.36.1
+psutil==7.2.2

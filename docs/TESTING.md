@@ -36,10 +36,8 @@ Rust 改动在 `src-tauri` 中运行 `cargo fmt --check`、`cargo clippy --all-t
 
 空气墙和台阶只适用 office_01。台阶按钮切换是重新放置，不是行走测试。详细验收见 [空气墙](ROBOT_AIR_WALLS.md)、[台阶](LOCAL_STEP_STANDING_DEMO.md)、[深度](GS_REALTIME_DEPTH.md)、[热像](SIMULATION_THERMAL_PREVIEW.md)。
 
-## 研究用浏览器验收脚本
+## 研究实验的最少检查
 
-`scripts/verify-gs-depth.mjs`、`verify-gs-gpu-fire.mjs`、`verify-thermal.mjs`、`verify-robot-collision.mjs`、`verify-step-demo.mjs` 等使用真实 SOG 和 `tools/fire-playback-v2/fixture.html`。它们不是 `npm test` 的一部分。
+当前 GS 燃烧流程见 [FIRE_DEVELOPMENT.md](FIRE_DEVELOPMENT.md)。参数调整默认跑一个候选方案，检查输出与代表性回放；只在关键机制不清或发生数值异常时增加针对性对照。不再每轮重跑历史实验矩阵、生成多份报告或重复截图。
 
-这些脚本目前保留原开发机的 Playwright runtime 路径、Edge channel、D 盘场景路径，并依赖 GPU/WebGL2。其他机器需先配置 Playwright、修改脚本中的导入/场景路径，启动 5173 Vite，再执行。不要直接运行后把路径报错当作产品回归；未来应统一为便携测试入口。
-
-截图和报告默认在 `tmp/`，不提交到 Git。调试网格通常不受 GS 遮挡，关闭“接触面/显示碰撞范围”再评价最终观感。IK 数值误差只验证骨架贴合代理，不等于代理与真实场景的测量精度。
+旧的、依赖开发机硬编码路径的浏览器验收脚本已归档，见[归档清单](ARCHIVED_EXPERIMENTS.md)。正式应用的 Node/Vitest 和当前资产构建检查保留。临时截图仍放 `tmp/`，不提交到 Git；IK 数值误差只验证骨架贴合代理，不等于真实场景测量精度。

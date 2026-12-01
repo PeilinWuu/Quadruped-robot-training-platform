@@ -40,7 +40,7 @@ export function RobotPanelContent({ motion, pose }: { motion: RobotMotionState; 
     <details className="robot-telemetry-details" open><summary>12 关节关键帧 {pose ? `${pose.joints.length}/12` : ''}</summary>
       <div className="robot-joints"><div>{pose?.joints.map((joint) => <span key={joint.name}><i>{joint.name}</i><b>{number(joint.position)}</b></span>) ?? <p>等待运动资产</p>}</div></div>
     </details>
-    <section className="robot-unavailable"><h4><Film size={13}/>动画驱动控制</h4><p>W/S 控制前后，A/D 横移，Q/E 转向，Space 停止；程序化步态提供关节动画，不运行 MuJoCo、MPC、逆运动学或碰撞求解。</p></section>
+    <section className="robot-unavailable"><h4><Film size={13}/>动画驱动控制</h4><p>W/S 控制前后，A/D 横移，Q/E 转向，Space 停止；程序化步态提供关节动画，可使用 Mesh 包络拦截运动。不运行 MuJoCo、MPC、逆运动学或接触动力学。</p></section>
     <section className="robot-unavailable"><h4><Cpu size={13}/>动力学遥测</h4><p>关节速度、力矩、足端接触力、虚拟 IMU 和碰撞状态在播片模式下<b>不生成</b>，避免把动画数据误认为真实物理量。</p></section>
     <section className="robot-unavailable"><h4><RadioTower size={13}/>真机接口边界</h4><p><b>实体 Go2 尚未连接</b>；后续直接对接 Unitree 高层运动指令及真实传感器遥测，演示播片不参与真机控制。</p></section>
     {motion.error && <section className="robot-unavailable"><h4>运动资产错误</h4><p>{motion.error}</p></section>}

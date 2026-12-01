@@ -12,9 +12,11 @@ import { StatusBar } from './components/StatusBar'
 import { AuthScreen } from './components/AuthScreen'
 import { authService, type AuthUser } from './services/authService'
 import { useAppStore } from './store/useAppStore'
+import { FireEpisodeWorkspace } from './components/FireEpisodeWorkspace'
 import './App.css'
 
 function Dashboard({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
+  const [showFireDemo, setShowFireDemo] = useState(false)
   const [messageApi, holder] = message.useMessage()
   const { initialize, tick, appendMetrics } = useAppStore()
   const notify = useCallback((text: string) => void messageApi.info(text), [messageApi])
@@ -26,16 +28,19 @@ function Dashboard({ user, onLogout }: { user: AuthUser; onLogout: () => void })
     window.addEventListener('reserved-action', reserved)
     return () => { window.clearInterval(clock); window.clearInterval(metrics); window.removeEventListener('reserved-action', reserved) }
   }, [appendMetrics, notify, tick])
-  return <div className="app-shell">{holder}<Header user={user} onLogout={onLogout}/><main className="dashboard"><SceneSidebar notify={notify}/><div className="center-column"><SimulationView notify={notify}/><div className="lower-row"><TrainingPanel notify={notify}/><ChartsPanel/></div></div><aside className="right-column"><SensorPanel/><MapPanel/><RobotPanel/></aside></main><StatusBar displayName={user.displayName}/></div>
+  if (showFireDemo) return <FireEpisodeWorkspace onBack={() => setShowFireDemo(false)}/>
+  return <div className="app-shell">{holder}<Header user={user} onLogout={onLogout}/><button className="fire-dashboard-launch" onClick={() => setShowFireDemo(true)}>打开火情案例 · 实时运行与 3D 自由展示 →</button><main className="dashboard"><SceneSidebar notify={notify}/><div className="center-column"><SimulationView notify={notify}/><div className="lower-row"><TrainingPanel notify={notify}/><ChartsPanel/></div></div><aside className="right-column"><SensorPanel/><MapPanel/><RobotPanel/></aside></main><StatusBar displayName={user.displayName}/></div>
 }
 
 function AuthenticatedApp() {
+  const [showPublicDemo,setShowPublicDemo] = useState(new URLSearchParams(window.location.search).get('view') === 'fire-demo')
   const [user, setUser] = useState<AuthUser | null>(null); const [checking, setChecking] = useState(true); const [messageApi, holder] = message.useMessage()
   // 首次加载先向服务端恢复会话，校验完成前不渲染受保护的监控界面。
   useEffect(() => { authService.me().then(({ user: current }) => setUser(current)).catch(() => setUser(null)).finally(() => setChecking(false)) }, [])
   const logout = async () => { try { await authService.logout(); setUser(null); messageApi.success('已安全退出登录') } catch (error) { messageApi.error(error instanceof Error ? error.message : '退出失败') } }
+  if (showPublicDemo) return <FireEpisodeWorkspace onBack={() => { window.history.replaceState(null,'',window.location.pathname); setShowPublicDemo(false) }}/>
   if (checking) return <div className="auth-loading">{holder}<Spin size="large"/><span>正在验证安全会话…</span></div>
-  return <>{holder}{user ? <Dashboard user={user} onLogout={() => void logout()}/> : <AuthScreen onAuthenticated={setUser}/>}</>
+  return <>{holder}{user ? <Dashboard user={user} onLogout={() => void logout()}/> : <AuthScreen onAuthenticated={setUser} onOpenDemo={() => setShowPublicDemo(true)}/>}</>
 }
 
 export default function App() { return <ConfigProvider theme={{ algorithm: theme.darkAlgorithm, token: { colorPrimary: '#18a8df', colorBgBase: '#07131d', colorText: '#b9cad6', borderRadius: 2, fontFamily: 'Inter, "Microsoft YaHei", system-ui, sans-serif' }, components: { Button: { defaultBg: '#0d2231', defaultBorderColor: '#20445c' }, Segmented: { itemSelectedBg: '#16415a' } } }}><AntApp><AuthenticatedApp/></AntApp></ConfigProvider> }

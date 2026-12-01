@@ -67,6 +67,18 @@ export class GaussianDepthCapture {
     this.lastCapture = performance.now()
     void this.capture()
   }
+  async observationDepth():Promise<{width:number;height:number;values:Float32Array;cameraWorld:number[]}|null>{
+    if(this.disposed||!this.active)return null
+    const buffers=this.picker as unknown as DepthPickerBuffers,generation=this.generation
+    const width=buffers.depthBuffer.width,height=buffers.depthBuffer.height
+    const near=this.camera.camera!.nearClip,far=this.camera.camera!.farClip,cameraWorld=this.gpuCameraWorld.slice()
+    try{
+      // Enqueue readback now, while the RGB frame and this depth target agree.
+      const bytes=await buffers.depthBuffer.read(0,0,width,height,{renderTarget:buffers.renderTargetDepth,immediate:true})
+      if(this.disposed||generation!==this.generation)return null
+      return {width,height,values:decodeGsDepth(new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength),width,height,near,far),cameraWorld}
+    }catch{return null}
+  }
   private async capture(): Promise<void> {
     this.busy = true
     const generation = this.generation
@@ -91,7 +103,7 @@ export class GaussianDepthCapture {
       this.frame = { width: previewWidth, height: previewHeight, values: preview, sequence: ++this.sequence, timestampMs }
       if (gsDepthPreview.enabled) gsDepthPreview.publish(this.frame)
       if (thermalSnapshot) {
-        const w = Math.min(192, previewWidth), h = Math.max(1, Math.round(w * previewHeight / previewWidth))
+        const w = Math.min(Array.isArray(thermalSnapshot)?192:128, previewWidth), h = Math.max(1, Math.round(w * previewHeight / previewWidth))
         const depth = new Float32Array(w * h)
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
           depth[y*w+x] = preview[Math.min(previewHeight-1,Math.floor((y+.5)*previewHeight/h))*previewWidth+Math.min(previewWidth-1,Math.floor((x+.5)*previewWidth/w))]

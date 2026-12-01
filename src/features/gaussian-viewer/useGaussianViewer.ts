@@ -28,9 +28,9 @@ import type { EnvironmentOverlayStatus } from './environment/environmentTypes'
 const DEV_TEST_SCENE_SOURCE: SceneSource | null = import.meta.env.DEV
   ? {
       kind: 'dev-public-url',
-      url: `${import.meta.env.BASE_URL}gs/local/test-scene.sog`,
-      displayName: 'test-scene.sog',
-      orientation: { quaternion: [0, 0, 1, 0] },
+      url: `${import.meta.env.BASE_URL}gs/local/collision-review.sog`,
+      displayName: 'office_01 · scene_yup.sog',
+      orientation: { quaternion: [0, 0, 0, 1] },
     }
   : null
 

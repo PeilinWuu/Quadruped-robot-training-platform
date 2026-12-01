@@ -30,6 +30,11 @@ export class RobotMotionPlaybackService {
   play(): void { this.patch({ phase:'playing', playing:true }) }
   pause(): void { this.clearInput(); this.patch({ phase:'paused', playing:false }); this.emit() }
   reset(): void { this.resetTransform(); this.clearInput(); this.patch({ phase:'ready', playing:false, frameIndex:0 }); this.emit() }
+  /** Explicit user relocation, separate from constrained keyboard movement. */
+  relocate(x:number,z:number,yaw:number):void {
+    if(![x,z,yaw].every(Number.isFinite)||this.poseOverride)return
+    this.clearInput();this.x=x;this.y=-z;this.yaw=yaw;this.phase=0;this.actuallyMoving=false;this.emit()
+  }
   setSpeed(speed: number): void { if ([.25,.5,1,2].includes(speed)) this.patch({ speed }) }
   setKeyboardEnabled(enabled: boolean): void {
     if (enabled === this.state.keyboardEnabled) return; this.keys.clear(); this.patch({ keyboardEnabled:enabled, forwardInput:0, turnInput:0, lateralInput:0 } as Partial<RobotMotionState>)

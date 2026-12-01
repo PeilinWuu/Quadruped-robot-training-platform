@@ -1,0 +1,24 @@
+{
+  "schema": "solid-combustion-config-v1",
+  "objectId": "office_01_round_table_top",
+  "mesh": "D:/interiorgs_data/houdini-fire-test/table_collision.ply",
+  "translation": [2.95, 0.65, 3.4],
+  "selection": {"x": [-0.58, 0.58], "z": [-0.58, 0.58], "y": [-0.025, 0.14], "radius": 0.58, "minNormalY": 0.7},
+  "cellSize": 0.04,
+  "material": {
+    "name": "assumed dry wood; not identified from GS",
+    "density": 500.0, "cp": 1500.0, "conductivity": 0.15,
+    "charConductivity": 0.07, "emissivity": 0.9,
+    "layers": [0.001, 0.002, 0.003, 0.004, 0.005, 0.005],
+    "arrheniusA": 100000000.0, "activationEnergy": 125000.0,
+    "charYield": 0.2, "pyrolysisHeat": 300000.0,
+    "heatOfCombustion": 16000000.0, "combustionEfficiency": 0.85,
+    "moistureRatio": 0.08,
+    "note": "SI units; all material and kinetics values are explicit research assumptions, not fitted to the captured table. Density is also used by FDS tga_analysis; this is not its reaction model."
+  },
+  "ambientK": 293.15, "convection": 10.0,
+  "feedbackFraction": 0.4, "feedbackLength": 0.04, "maxFeedbackWm2": 50000.0,
+  "pilot": {"positionXZ": [-0.28, 0.04], "radius": 0.09, "fluxWm2": 65000.0, "duration": 90.0},
+  "duration": 600.0, "dt": 0.1, "sampleSeconds": 1.0,
+  "note": "Only the selected upper tabletop is modeled. Objects projecting above it mask fuel cells. No side/leg burning, char oxidation, structural failure, oxygen transport or calibrated gas-to-solid coupling."
+}

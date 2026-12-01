@@ -1,0 +1,226 @@
+{
+  "version": "fire-suite-v2.0",
+  "unit": "whole episode condition; same apartment and source assets",
+  "reservation": "parameter-combination holdout only; not independent layout/fire-process generalization",
+  "rules": [
+    "Never split adjacent frames across subsets",
+    "Development rule changes do not use reserved outcomes",
+    "Reserved evaluation after policy/config freeze; never export reserved rows as demonstrations",
+    "Every policy sees the same public sensor/action protocol and resource budgets"
+  ],
+  "cases": [
+    {
+      "id": "D01",
+      "label": "电视 · 标准处置",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv"
+      }
+    },
+    {
+      "id": "D02",
+      "label": "电视 · 效果不足",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "effectiveness": 0.4
+      }
+    },
+    {
+      "id": "D03",
+      "label": "电视 · 技能失效",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "effectiveness": 0
+      }
+    },
+    {
+      "id": "D04",
+      "label": "电视 · 再次升温",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "reignite": true
+      }
+    },
+    {
+      "id": "D05",
+      "label": "电视 · 慢速降温",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "cooling": 14
+      }
+    },
+    {
+      "id": "D06",
+      "label": "电视 · 观察路径遮挡",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "occlusionUntil": 10
+      }
+    },
+    {
+      "id": "D07",
+      "label": "电视 · 热像暂时缺帧",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "thermalDropout": [
+          8,
+          25
+        ]
+      }
+    },
+    {
+      "id": "D08",
+      "label": "电视 · 决策延迟",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "decisionLatency": 2
+      }
+    },
+    {
+      "id": "D09",
+      "label": "电视 · 画面变化无热异常",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "tv-benign"
+      }
+    },
+    {
+      "id": "D10",
+      "label": "灶台 · 正常用火",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "stove"
+      }
+    },
+    {
+      "id": "D11",
+      "label": "灶台 · 同源异常扩展",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "stove-abnormal",
+        "onset": 6
+      }
+    },
+    {
+      "id": "D12",
+      "label": "灶台 · 异常且效果不足",
+      "split": "development",
+      "seed": 17,
+      "config": {
+        "version": 2,
+        "scenario": "stove-abnormal",
+        "onset": 6,
+        "effectiveness": 0.45
+      }
+    },
+    {
+      "id": "H01",
+      "label": "保留组合 01",
+      "split": "reserved",
+      "seed": 103,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "effectiveness": 0.6,
+        "cooling": 11,
+        "decisionLatency": 1
+      }
+    },
+    {
+      "id": "H02",
+      "label": "保留组合 02",
+      "split": "reserved",
+      "seed": 107,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "reignite": true,
+        "reigniteDelay": 9,
+        "thermalDropout": [
+          9,
+          19
+        ]
+      }
+    },
+    {
+      "id": "H03",
+      "label": "保留组合 03",
+      "split": "reserved",
+      "seed": 109,
+      "config": {
+        "version": 2,
+        "scenario": "tv",
+        "occlusionUntil": 14,
+        "effectiveness": 0.7
+      }
+    },
+    {
+      "id": "H04",
+      "label": "保留组合 04",
+      "split": "reserved",
+      "seed": 113,
+      "config": {
+        "version": 2,
+        "scenario": "tv-benign",
+        "decisionLatency": 1.5,
+        "thermalDropout": [
+          3,
+          8
+        ]
+      }
+    },
+    {
+      "id": "H05",
+      "label": "保留组合 05",
+      "split": "reserved",
+      "seed": 127,
+      "config": {
+        "version": 2,
+        "scenario": "stove",
+        "decisionLatency": 1.5
+      }
+    },
+    {
+      "id": "H06",
+      "label": "保留组合 06",
+      "split": "reserved",
+      "seed": 131,
+      "config": {
+        "version": 2,
+        "scenario": "stove-abnormal",
+        "onset": 8,
+        "effectiveness": 0.65,
+        "cooling": 10
+      }
+    }
+  ]
+}

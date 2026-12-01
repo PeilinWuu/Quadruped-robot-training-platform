@@ -31,4 +31,18 @@ describe('relative thermal projection',()=> {
     expect(rayBox([0,0,0],[0,1,0],[1,2,-1],[2,2,2])).toBeNull()
     expect(thermalColor(0,'white')).toEqual([0,0,0]);expect(thermalColor(1,'black')).toEqual([0,0,0])
   })
+  it('reads X-fastest cell-centred Houdini data without swapping X and Z',()=> {
+    const g:ThermalGrid={lower:[0,0,0],extent:[3,2,2],dimensions:[3,2,2],current:new Uint8Array(24),next:new Uint8Array(24),alpha:.25,stride:2,channel:1,layout:'zyx',cellCentres:true}
+    const cell=((1*2+0)*3+2)*2+1;g.current[cell]=128;g.next[cell]=255
+    expect(sampleHeat(g,2.5,.5,1.5)).toBeCloseTo((128*.75+255*.25)/255)
+    expect(sampleHeat(g,.5,.5,1.5)).toBe(0)
+  })
+  it('projects Y-up cached heat with current-camera GS occlusion and preserves playback time',()=> {
+    const i=input(1);i.worldYUp=true;i.playbackSeconds=12.5
+    i.tracks=[{offset:0,gas:{...grid([-1,-1,-3]),extent:[2,2,1]},solid:grid([10,10,10],0)}]
+    expect(renderThermal(i).values[0]).toBeCloseTo(.08)
+    i.depth[0]=5
+    const f=renderThermal(i);expect(f.values[0]).toBeGreaterThan(.9);expect(f.playbackSeconds).toBe(12.5)
+    i.depth[0]=0;expect(renderThermal(i).valid[0]).toBe(0)
+  })
 })

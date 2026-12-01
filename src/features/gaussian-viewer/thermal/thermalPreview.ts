@@ -1,6 +1,7 @@
 import { firePlaybackService } from '../../../services/fire-playback/firePlaybackService'
 import type { FirePlaybackMetadata, FirePlaybackSample } from '../../../services/fire-playback/types'
 import type { ThermalFrame, ThermalInput, ThermalTrack, Triple } from './thermalMath'
+import type { RoomThermalSnapshot } from '../room-fire/roomThermal'
 
 interface SolidMetadata {
   schema: string; dimensions: Triple; lower: Triple; extent: Triple
@@ -18,6 +19,7 @@ export const thermalPreview = {
   error: null as string|null,
   cameraMode: '当前自由视角',
   tracks: 0,
+  roomSource: null as (()=>RoomThermalSnapshot|null)|null,
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   publish(frame: ThermalFrame|null, error: string|null=null) {
     this.frame=frame; this.error=error; for(const listener of listeners) listener()
@@ -26,8 +28,9 @@ export const thermalPreview = {
     generation++; busy=false; worker?.terminate(); worker=null
     abort.abort(); abort=new AbortController(); cache.clear(); metadataCache.clear(); this.tracks=0; this.publish(null)
   },
-  snapshot(): TrackSnapshot[] | null {
+  snapshot(): TrackSnapshot[] | RoomThermalSnapshot | null {
     if(!this.enabled || busy) return null
+    if(this.roomSource)return this.roomSource()
     const result: TrackSnapshot[]=[]
     for(const service of [firePlaybackService,...firePlaybackService.getCompanions().values()]) {
       const metadata=service.getMetadata(), sample=service.getLatestSample()
@@ -37,11 +40,12 @@ export const thermalPreview = {
     }
     return result
   },
-  async render(input: Omit<ThermalInput,'tracks'>, snapshot: TrackSnapshot[]) {
+  async render(input: Omit<ThermalInput,'tracks'>, snapshot: TrackSnapshot[] | RoomThermalSnapshot) {
     if(!this.enabled || busy) return
     busy=true; const token=generation
     try {
-      const tracks: ThermalTrack[]=await Promise.all(snapshot.map(async ({metadata:m,sample:s,base,offset}) => {
+      const room=Array.isArray(snapshot)?null:snapshot
+      const tracks: ThermalTrack[]=room?room.tracks:await Promise.all((snapshot as TrackSnapshot[]).map(async ({metadata:m,sample:s,base,offset}) => {
         let promise=metadataCache.get(base)
         if(!promise) { promise=fetch(base+'thermal.json',{signal:abort.signal}).then(async r=> {
           if(!r.ok) throw Error(`固体温度文件缺失：${m.scenarioId}`)
@@ -82,7 +86,7 @@ export const thermalPreview = {
         worker.onerror=()=> {busy=false; this.publish(null,'热像计算线程异常'); worker?.terminate(); worker=null}
       }
       this.tracks=tracks.length
-      worker.postMessage({...input,tracks})
+      worker.postMessage({...input,tracks,worldYUp:!!room,sourceLabel:room?.sourceLabel,playbackSeconds:room?.playbackSeconds})
     } catch(error) {
       if(token===generation) { busy=false; cache.clear(); metadataCache.clear(); this.publish(null,error instanceof Error?error.message:'THERMAL_LOAD_FAILED') }
     }

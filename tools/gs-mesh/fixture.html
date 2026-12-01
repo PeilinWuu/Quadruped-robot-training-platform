@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>GS depth mesh capture</title></head>
+<body style="margin:0;background:#111"><canvas style="width:640px;height:480px"></canvas>
+<script type="module">
+import { PlayCanvasGsRuntime } from '/src/features/gaussian-viewer/renderer/PlayCanvasGsRuntime.ts';
+const runtime = new PlayCanvasGsRuntime({canvas: document.querySelector('canvas'), onStatusChange: s => window.statusData = s});
+window.runtime = runtime;
+runtime.resize(640, 480, 1);
+runtime.start();
+await runtime.loadScene({kind:'dev-public-url', url:'/gs/local/mesh-validation.sog', displayName:'Mesh validation'});
+runtime.setRobotVisible(false);
+runtime.setDepthCaptureEnabled(true);
+window.ready = true;
+</script></body></html>

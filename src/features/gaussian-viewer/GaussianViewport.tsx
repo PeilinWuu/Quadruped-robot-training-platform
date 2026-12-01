@@ -179,7 +179,7 @@ export function GaussianViewport() {
           </>}
       </details>
     </aside>
-    {desktop && currentScene ? <div
+    {desktop && currentScene && !status?.sceneName?.includes('Houdini') ? <div
       className="gaussian-viewport__orientation-controls"
       aria-label="Scene orientation controls"
     >
