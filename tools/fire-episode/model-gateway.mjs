@@ -34,13 +34,13 @@ export function sanitizeInput(raw){
  const history=raw.history.map(h=>{assert(Number.isInteger(h.tick)&&h.tick>=0&&h.tick<=p.tick&&!validateAction(h.action),'invalid public action history');return {tick:h.tick,action:h.action,result:receipt(h.result)};});
  return policyInput({...p,lastAction:receipt(p.lastAction)},packets,history);
 }
-export function requestBody(input,config,prompt){
+export function requestBody(input,config,prompt,{historyDetail='high'}={}){
  const metadata=structuredClone(input),images=[];
  const register=(p,group='current')=>{if(p.valid){images.push({sensorId:p.sensorId,tick:p.tick,group,image:p.image});p.image={attachment:images.length-1};}};
  for(const p of metadata.packets)register(p);
  for(const view of metadata.recentViews??[])for(const p of view.packets)register(p,`history-${view.tick}`);
  const content=[{type:'text',text:JSON.stringify(metadata)}];
- for(const p of images)content.push({type:'text',text:`Attachment: ${p.group} · ${p.sensorId}; capture tick ${p.tick}`},{type:'image_url',image_url:{url:p.image,detail:'high'}});
+ for(const p of images)content.push({type:'text',text:`Attachment: ${p.group} · ${p.sensorId}; capture tick ${p.tick}`},{type:'image_url',image_url:{url:p.image,detail:p.group==='current'?'high':historyDetail}});
  return {model:config.model,messages:[{role:'system',content:prompt},{role:'user',content}],stream:false,store:false,reasoning_effort:config.reasoningEffort,max_completion_tokens:config.maxCompletionTokens,response_format:{type:'json_object'}};
 }
 export function parseAction(body){
@@ -67,9 +67,10 @@ export class ModelGateway{
  }
  inspectRequest(input,request){
   // Mirror the actual request without credentials, image payload duplication, or hidden provider reasoning.
+  const images=request.messages[1].content.filter(part=>part.type==='image_url');
   return {requestSha256:hash(JSON.stringify(request)),model:request.model,systemPrompt:request.messages[0].content,
    metadataText:request.messages[1].content[0].text,parameters:{reasoning_effort:request.reasoning_effort,max_completion_tokens:request.max_completion_tokens,response_format:request.response_format,stream:request.stream,store:request.store},
-   attachments:[...input.packets.map(p=>({...p,group:'current'})),...(input.recentViews??[]).flatMap(v=>v.packets.map(p=>({...p,group:`history-${v.tick}`})))].filter(p=>p.valid).map(p=>{const bytes=Buffer.from(p.image.slice(22),'base64');return {group:p.group,sensorId:p.sensorId,tick:p.tick,sha256:hash(bytes),bytes:bytes.length,detail:'high'};})};
+   attachments:[...input.packets.map(p=>({...p,group:'current'})),...(input.recentViews??[]).flatMap(v=>v.packets.map(p=>({...p,group:`history-${v.tick}`})))].filter(p=>p.valid).map((p,i)=>{const bytes=Buffer.from(p.image.slice(22),'base64');return {group:p.group,sensorId:p.sensorId,tick:p.tick,sha256:hash(bytes),bytes:bytes.length,detail:images[i].image_url.detail};})};
  }
  async decide(raw){
   assert(!this.active,'model request already in progress');assert(this.calls<this.config.maxCallsPerServerSession,'model session request budget exhausted');

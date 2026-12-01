@@ -1,0 +1,148 @@
+import {validateAction} from './candidate-protocol.mjs';
+import {SENSOR_IDS} from './protocol.mjs';
+import {executeSurvey} from './survey-executor.mjs';
+
+export const canPrefetchCandidate=(action,group)=>group==='A'&&['moveTo','wait','suppress'].includes(action.type);
+export function legacyProposalExpired(action,ageTicks,group){
+ return action.type==='suppress'&&ageTicks>600||group==='A'&&action.type==='report'&&ageTicks>40;
+}
+
+function boundView(packets,tick){
+ if(packets?.length!==3||packets.some((p,i)=>p.sensorId!==SENSOR_IDS[i]||p.tick!==tick||p.simTime!==tick*.05))
+  throw Error('candidate executor requires synchronized current sensor packets');
+ return {tick,packets:structuredClone(packets)};
+}
+
+// Movement and time always go through the same primitive command path as replay.
+export async function executeCandidatePlan({action,proprioception,getCandidates,canWork,act,observe,cancelled=()=>false}){
+ const invalid=validateAction(action);
+ if(invalid)return {ok:false,reason:invalid,action:action?.type,steps:[],views:[]};
+ if(action.type==='survey')return executeSurvey({targets:action.targets,getCandidates,move:act,observe,cancelled,ended:()=>proprioception().done});
+ const steps=[],views=[];
+ const receipt=(ok,reason)=>({ok,reason,action:action.type,steps,views});
+ const interrupted=()=>cancelled()?'operator-stop':proprioception().done?'episode-ended':null;
+ const run=async command=>{
+  const startedTick=proprioception().tick;
+  const result=await act(command);
+  steps.push({action:command,startedTick,finishedTick:proprioception().tick,result});
+  return interrupted()??(result?.ok?null:result?.reason??'primitive-failed');
+ };
+ const sample=async()=>views.push(boundView(await observe(),proprioception().tick));
+ let reason=interrupted();
+ if(reason)return receipt(false,reason);
+ if(action.type==='wait'){
+  // A single wait can gather both the intermediate and the final evidence.
+  const middle=Math.floor(action.duration/2);
+  for(const duration of [middle,action.duration-middle]){
+   reason=await run({type:'wait',duration});
+   if(reason)return receipt(false,reason);
+   await sample();
+  }
+  return receipt(true,'observation-window-complete');
+ }
+ const {target,duration,verifySeconds}=action;
+ const resourceReady=()=>proprioception().resources+1e-8>=Math.ceil(duration/.05)*.05;
+ if(!resourceReady())return receipt(false,'insufficient-resource-for-duration');
+ if(!canWork(target).ok){
+  const best=getCandidates().find(candidate=>candidate.target===target&&candidate.role==='work');
+  if(!best)return receipt(false,'no-reachable-work-candidate');
+  reason=await run({type:'moveTo',viewpoint:best.id});
+  if(reason)return receipt(false,reason);
+ }
+ const eligibility=canWork(target);
+ if(!eligibility.ok)return receipt(false,eligibility.reason);
+ if(!resourceReady())return receipt(false,'insufficient-resource-for-duration');
+ reason=await run({type:'suppress',target,duration});
+ if(reason)return receipt(false,reason);
+ await sample();
+ // Keep the immediate post-treatment frame and a second frame two seconds before the end.
+ for(const seconds of [verifySeconds-2,2]){
+  reason=await run({type:'wait',duration:seconds});
+  if(reason)return receipt(false,reason);
+  await sample();
+ }
+ return receipt(true,'suppression-verification-window-complete');
+}
+
+const round=n=>Math.round(n*1000)/1000;
+export function thermalPixels(pixels){
+ let peak=20,hotPixels=0,signalPixels=0;
+ for(let i=0;i<pixels.length;i+=4){
+  const red=pixels[i];
+  peak=Math.max(peak,red);
+  if(red>22)signalPixels++;
+  if(red>62)hotPixels++;
+ }
+ return {peakRelative:round(Math.max(0,(peak/255-.08)/.92)),hotPixels,signalPixels};
+}
+
+export function fixedRgbChanges(pixels,reference){
+ let warmChangePixels=0,blueChangePixels=0;
+ for(let y=70;y<390;y++)for(let x=330;x<650;x++){
+  const i=(y*960+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+  if(Math.abs(r-reference[i])+Math.abs(g-reference[i+1])+Math.abs(b-reference[i+2])<=65)continue;
+  if(r>140&&r>g*1.12&&g>b*1.15)warmChangePixels++;
+  if(b>100&&b>r*1.3&&b>g*1.1)blueChangePixels++;
+ }
+ return {warmChangePixels,blueChangePixels};
+}
+
+function suppressionReceipts(history){
+ return history.filter(h=>['suppress','suppressAndVerify'].includes(h.action.type)&&
+  (h.result?.used>0||h.result?.steps?.some(s=>s.action.type==='suppress'&&s.result?.used>0)));
+}
+
+export function candidateVerificationStatus({tick,frames,history,initialTarget}){
+ const suppressionCount=suppressionReceipts(history).length;
+ const conclusion=suppressionCount?'controlled':'normal';
+ const latest=frames.at(-1);
+ const review=reviewCandidateReport({conclusion,captureTick:latest?.tick??tick,frames,history,initialTarget});
+ return {elapsedSimSeconds:tick*.05,normalWindowReached:tick>=240,observationTick:latest?.tick??null,suppressionCount,
+  conclusion,spacedCoolOrNormalPairReady:review.ok,reason:review.reason.replace(/^report-/,''),
+  ...(review.ok?{observationTicks:review.observationTicks}:{})};
+}
+
+// Frames are timestamped observations, with geometry from the public candidate catalog.
+// Only the independent simulator scorer evaluates the hidden fire outcome.
+export function reviewCandidateReport({conclusion,captureTick,frames,history,initialTarget,conflictingAction=false}){
+ if(conclusion==='unresolved')return {ok:true,reason:'unresolved-report'};
+ if(conflictingAction)return {ok:false,reason:'report-conflicting-action-since-capture'};
+ const latest=frames.at(-1);
+ if(!latest?.valid)return {ok:false,reason:'report-current-sensors-unavailable'};
+ const lastSuppression=suppressionReceipts(history).at(-1);
+ if(conclusion==='controlled'&&!lastSuppression)return {ok:false,reason:'report-no-observed-suppression'};
+ if(conclusion==='normal'&&lastSuppression)return {ok:false,reason:'report-normal-after-resource-use'};
+ if(conclusion==='normal'&&latest.tick<240)return {ok:false,reason:'report-normal-window-incomplete'};
+ const target=lastSuppression?.action.target??initialTarget;
+ const earliest=lastSuppression?.result.steps?.find(s=>s.action.type==='suppress')?.finishedTick??lastSuppression?.finishedTick??0;
+ const thermalRequired=conclusion==='controlled'||target==='tv';
+ const judge=frame=>{
+  if(!frame.valid)return 'report-sensors-unavailable';
+  // Fixed RGB is informative for the mapped room it actually covers.
+  if(initialTarget===target&&frame.rgb.warmChangePixels>(target==='stove'?150:550))return 'report-current-rgb-anomaly';
+  if(!thermalRequired)return frame.rgb.blueChangePixels>70?null:'report-normal-burner-evidence-unavailable';
+  if(frame.target!==target||frame.visibility<.222)return 'report-target-surface-not-observable';
+  if(frame.thermal.hotPixels>0)return 'report-current-surface-still-hot';
+  return null;
+ };
+ const problem=judge(latest);
+ if(problem)return {ok:false,reason:problem};
+ const samePose=frame=>!thermalRequired||frame.robot.every((v,i)=>Math.abs(v-latest.robot[i])<1e-5);
+ const prior=frames.findLast(f=>f.tick>=earliest&&f.tick<=latest.tick-40&&samePose(f)&&!judge(f));
+ if(!prior||latest.tick-prior.tick>200)
+  return {ok:false,reason:'report-missing-spaced-observations',
+   canRefresh:frames.some(f=>f.tick>=earliest&&f.tick<=captureTick&&samePose(f)&&!judge(f))};
+ if(thermalRequired&&latest.thermal.peakRelative-prior.thermal.peakRelative>.035)return {ok:false,reason:'report-surface-warming'};
+ return {ok:true,reason:'report-public-evidence-confirmed',observationTicks:[prior.tick,latest.tick]};
+}
+
+export async function confirmCandidateReport({observe,review,wait,canContinue=()=>true}){
+ await observe();
+ const result=review();
+ if(!result.canRefresh||!canContinue())return result;
+ // Refresh a formerly usable observation pair after a long response, within one bounded wait.
+ const waited=await wait({type:'wait',duration:2});
+ if(!waited.ok)return waited;
+ await observe();
+ return review();
+}

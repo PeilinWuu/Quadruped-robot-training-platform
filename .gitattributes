@@ -4,3 +4,45 @@
 # Preserve historical patch whitespace as well as its checksum.
 /research/fierygs/local-production.patch -text -whitespace
 /research/fierygs/overlay/** -text
+
+# Fire workbench run archives hash the exact checkout bytes.
+/tools/fire-episode/local-task-runtime.mjs text eol=lf
+/tools/fire-episode/visual-geometry.mjs text eol=lf
+/tools/fire-episode/visual-episode.mjs text eol=lf
+/tools/fire-episode/visual-protocol.mjs text eol=lf
+/tools/fire-episode/visual-gateway.mjs text eol=lf
+/tools/fire-episode/visual-prompt.txt text eol=lf
+/tools/fire-episode/prepare_visual_geometry.py text eol=lf
+/tools/fire-episode/demo-model.json text eol=lf
+/tools/fire-episode/local-perception.mjs text eol=lf
+/tools/fire-episode/local-vision-worker.py text eol=lf
+/tools/fire-episode/perception-adapter.mjs text eol=lf
+/tools/fire-episode/candidate-planner.mjs text eol=lf
+/tools/fire-episode/candidate-episode.mjs text eol=lf
+/tools/fire-episode/candidate-protocol.mjs text eol=lf
+/tools/fire-episode/candidate-policy.mjs text eol=lf
+/tools/fire-episode/candidate-gateway.mjs text eol=crlf
+/tools/fire-episode/candidate-prompt.txt text eol=lf
+/tools/fire-episode/candidate-atomic-prompt.txt text eol=lf
+/tools/fire-episode/candidate-executor.mjs text eol=lf
+/tools/fire-episode/survey-executor.mjs text eol=lf
+/tools/fire-episode/prepare_candidates.py text eol=crlf
+/tools/fire-episode/demo-viewer.mjs text eol=crlf
+/tools/fire-episode/demo-orbit.mjs text eol=crlf
+/tools/fire-episode/demo.html text eol=crlf
+/tools/fire-episode/demo.css text eol=crlf
+/tools/fire-episode/demo-plugin.mjs text eol=crlf
+/tools/fire-episode/episode-v1.mjs text eol=lf
+/tools/fire-episode/episode-v2.mjs text eol=lf
+/tools/fire-episode/episode-v3-thermal.mjs text eol=lf
+/tools/fire-episode/protocol.mjs text eol=lf
+/tools/fire-episode/suite.mjs text eol=lf
+/tools/fire-episode/suite-manifest.json text eol=lf
+/tools/fire-episode/policy-v2.mjs text eol=lf
+/tools/fire-episode/observer.mjs text eol=crlf
+/tools/fire-episode/observer.css text eol=lf
+/tools/fire-episode/volume.mjs text eol=lf
+/tools/fire-episode/stove-anomaly.mjs text eol=lf
+/tools/fire-episode/model-gateway.mjs text eol=crlf
+/tools/fire-episode/model-prompt.txt text eol=lf
+/tools/fire-episode/model-config.json text eol=lf

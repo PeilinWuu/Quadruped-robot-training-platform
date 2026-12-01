@@ -1,7 +1,7 @@
 import {ThermalEpisode} from './episode-v3-thermal.mjs';
 import {DT} from './episode-v2.mjs';
 import {generateCandidates,workEligibility} from './candidate-planner.mjs';
-import {validateAction} from './candidate-protocol.mjs';
+import {validateAction,PLAN_ACTIONS} from './candidate-protocol.mjs';
 const copy=structuredClone,distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 
 // Application experiment. V2/V3 benchmark source is deliberately not modified.
@@ -28,6 +28,7 @@ export class CandidateEpisode extends ThermalEpisode {
   this.commands.push({tick:this.tick,action:a});this.event('command',{action:a});
   const fail=reason=>{this.lastResult={ok:false,reason,action:a?.type??'invalid'};this.event('action-result',this.lastResult);return copy(this.lastResult);};
   if(invalid)return fail(invalid);
+  if(PLAN_ACTIONS.includes(a.type))return fail('requires-local-executor');
   if(a.type==='moveTo'){
    const candidate=catalog.candidates.find(c=>c.id===a.viewpoint),path=this.nav.path(this.robot,candidate.position);
    if(!path)return fail('unreachable');

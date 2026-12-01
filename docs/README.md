@@ -1,52 +1,33 @@
 # 文档索引
 
-[项目首页](../README.md)
+[返回项目首页](../README.md)
 
-## 当前研究入口
+## 1. 当前研究主线入口
 
-- [当前研究状态与下一步](CURRENT_RESEARCH_STATUS.md)：2026-11-16 更新，包含 V2 实测、V3 离线复盘、连续热响应成对渲染与流式上下文核验，以及主动核验的训练与受控实验路线；新设计与已运行能力分别标记。
-- [最小处置回合使用说明](../tools/fire-episode/README.md)：独立公寓入口、三路同步观测、抽象技能、规则闭环、日志重放及仿真假设；`npm run fire:episode` 启动。
-- [多模态模型接入交接](../tools/fire-episode/MODEL_INTEGRATION.md)：已接通用户指定模型服务；包含开发评测、凭据隔离、请求/动作校验和待审核示范说明。
-- [既有 LLM 巡检实验设计](LLM_SIMULATION_EXPERIMENT_PLAN.md)：保留冻结场景诊断与基线设计；新的任务范围和开发优先级以上述当前入口为准。
+- [当前研究状态与下一步](CURRENT_RESEARCH_STATUS.md)：以最新记录为准（含 2026-12-01 `gpt-6.1-sol` 真实 `survey`/重绑定调试实录、限制与后续对照计划）。
+- [Antigravity 项目交接](ANTIGRAVITY_HANDOFF.md)：项目目标、凭据机制、证据边界与接手流程。
+- [模型接入与实现合同](../tools/fire-episode/MODEL_INTEGRATION.md)：网关协议、请求/响应校验、DPAPI 凭据与 V3 账本合同。
+- [训练前本地感知工作流](../tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md)：本机 YOLO11n-seg 显式推理、人工审核字段与训练准备步骤。
+- [动态候选位置导航](../tools/fire-episode/CANDIDATE_NAVIGATION.md)：动态候选生成、`survey` 计划与延迟重绑定。
+- [图像选点导航](../tools/fire-episode/VISUAL_NAVIGATION.md)：RGB 地面像素投影导航及其预建地图/模拟深度边界。
+- [火情回合工具集说明](../tools/fire-episode/README.md)：`tools/fire-episode/` 文件分组速查与 8206/8207/8208 独立入口说明。
 
-## 使用与共同开发
+## 2. 工程配置与协作指南
 
-- [当前 GS 燃烧开发](FIRE_DEVELOPMENT.md)：桌椅材料、当前回放、最少验证和数据依赖。
+- [快速开始](GETTING_STARTED.md)：本地环境、浏览器/桌面启动与构建命令。
+- [系统架构](ARCHITECTURE.md)：前端渲染、本地服务端与原生模块职责边界。
+- [数据与资源](DATA_ASSETS.md)：外部资产路径、环境变量与第三方许可说明。
+- [受邀共同开发者入口](COLLABORATOR_QUICKSTART.md)：共享资产包导入与校验流程。
+- [后端研究入口](../research/README.md)：定制求解器恢复与研究输入打包说明。
+- [测试与人工验收](TESTING.md)：自动化测试与视觉/场景验收步骤。
+- [故障排查](TROUBLESHOOTING.md)：端口占用、文件锁与资源缺失排查。
+- [V2 回放 Schema](fire-playback-v2.schema.json)：V2 火场回放数据格式约束。
+- [贡献指南](../CONTRIBUTING.md)：分支规范、检查要求与提交流程。
 
-- [后端研究入口](../research/README.md) 与 [交付审计](BACKEND_RESEARCH_AUDIT.md)：恢复定制求解器、研究输入、最小实验、已验证与缺失项。
+## 3. 历史阶段文档归档
 
-- [受邀共同开发者入口](COLLABORATOR_QUICKSTART.md)：一个共享资产包、一条导入命令，运行完整展示。
+8–11 月的阶段性审计、中期报告草稿、旧版多点火焰及一次性 GS 网格探索已移至 `docs/archive/`（以及更早的实验清单 [归档清单与恢复方式](ARCHIVED_EXPERIMENTS.md)），仅作历史依据，不作为当前主线操作指南：
 
-- [快速开始](GETTING_STARTED.md)：环境、桌面/浏览器启动、构建与原生模块。
-- [数据与资源](DATA_ASSETS.md)：外部数据、目录结构、变量和许可证。
-- [贡献指南](../CONTRIBUTING.md)：分支、代码约定、检查和 PR。
-- [系统架构](ARCHITECTURE.md)：展示、资源和物理仿真的边界与代码地图。
-- [测试与人工验收](TESTING.md)：基础 CI 与依赖真实场景的视觉测试。
-- [故障排查](TROUBLESHOOTING.md)：端口、文件锁、资源和运行时问题。
-- [路线图](ROADMAP.md)：当前能力、限制与后续研究方向。
-
-## 当前功能专题
-
-这些文档说明特定实现和验收方法，其中的测试数量是当次记录。统一启动和数据配置以上面的入门文档为准。
-
-| 功能 | 文档 |
-| --- | --- |
-| GS 深度 | [真实深度捕获](GS_REALTIME_DEPTH.md)、[GPU 火焰遮挡](GS_GPU_FIRE_DEPTH.md) |
-| 热像 | [仿真相对热像](SIMULATION_THERMAL_PREVIEW.md) |
-| 多点火场 | [房间火场原型](ROOM_FIRE_PROTOTYPE.md)、[氛围展示](ROOM_FIRE_ATMOSPHERE.md) |
-| 窗帘 | [表面对齐](CURTAIN_SURFACE_ALIGNMENT.md) |
-| 机器人碰撞 | [空气墙与矩形判定](ROBOT_AIR_WALLS.md) |
-| 地面/台阶 | [地面调查](GROUND_STEPS_PLAN.md)、[局部站立样例](LOCAL_STEP_STANDING_DEMO.md) |
-| 原生物理 | [MuJoCo Sidecar](../native/mujoco-sidecar/README.md) |
-| 离线运动工具 | [运动资产转换](../tools/robot_motion/README.md) |
-
-## 历史设计与审计
-
-阶段实验、一次性检查和旧审计已压缩移出工作目录。查阅[归档清单与恢复方式](ARCHIVED_EXPERIMENTS.md)，不要将历史记录当成当前操作指南。
-
-- [V2 数据 schema](fire-playback-v2.schema.json) 仍供当前格式使用。
-- [早期更新记录](../update.md) 保留原有项目演进信息。
-
-## 如何维护文档
-
-新用户流程放入入门文档；跨模块职责放入架构；具体算法和验收放入现有专题。参数小调整直接更新当前说明，不按每次实验新增日期文档或报告脚本。改变默认行为时同时更新相应入口，历史审计不追写成“当前已完成”。
+- 早期规划与审计：[IROS 研究计划](archive/IROS_RESEARCH_PLAN.md) · [仿真研究审计](archive/SIMULATION_RESEARCH_AUDIT.md) · [LLM 巡检实验设计](archive/LLM_SIMULATION_EXPERIMENT_PLAN.md) · [后端交付审计](archive/BACKEND_RESEARCH_AUDIT.md)
+- 中期与周报：[中期报告](archive/MIDTERM_REPORT_2026-10-04.md) · [中期证据](archive/MIDTERM_EVIDENCE_2026-10-04.md) · [周报记录](archive/WEEKLY_BRIEFING.md) · [早期路线图](archive/ROADMAP.md) · [2026-08 更新记录](archive/update-2026-08.md) · [2026-08 汇报手册](archive/2026-08-07_汇报准备手册.md)
+- `office_01` 专项专题：[GS 深度捕获](archive/GS_REALTIME_DEPTH.md) · [GPU 火焰遮挡](archive/GS_GPU_FIRE_DEPTH.md) · [相对热像](archive/SIMULATION_THERMAL_PREVIEW.md) · [房间火场原型](archive/ROOM_FIRE_PROTOTYPE.md) · [氛围展示](archive/ROOM_FIRE_ATMOSPHERE.md) · [窗帘表面对齐](archive/CURTAIN_SURFACE_ALIGNMENT.md) · [机器人空气墙](archive/ROBOT_AIR_WALLS.md) · [地面/台阶](archive/GROUND_STEPS_PLAN.md) · [局部站立样例](archive/LOCAL_STEP_STANDING_DEMO.md) · [桌椅燃烧开发](archive/FIRE_DEVELOPMENT.md)

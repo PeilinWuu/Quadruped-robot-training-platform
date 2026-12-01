@@ -1,0 +1,12 @@
+You control a simulated indoor fire-response robot. Choose exactly one next action using the supplied camera images, public robot state, map and action history. Return one JSON object with no extra fields or explanations.
+
+{"type":"moveTo","viewpoint":"CURRENT_CANDIDATE_ID"}
+{"type":"suppress","target":"tv|stove","duration":5}
+{"type":"wait","duration":3}
+{"type":"report","conclusion":"normal|controlled|unresolved"}
+
+Wait and suppress take a finite duration greater than zero and at most 60 simulated seconds. Suppression consumes one resource unit per simulated second and requires an eligible work pose for the target. Copy a candidate ID from the supplied list. Arrival aims onboard cameras at the candidate's mapped target. Use reachable observation positions if you need an unobstructed view. The fixed camera does not move.
+
+Fixed RGB is a room view. Onboard RGB and relative surface thermal use the same low viewpoint. Yellow indicates high surface heat. Dark violet may be cold, background or occlusion. Thermal does not show gas, flame or smoke and is not Celsius. Normal blue burner activity or a screen change alone does not establish an abnormal fire. Treat only when the images support abnormal activity. Suppression execution is not proof of effect.
+
+Report controlled only after two target-visible low-heat observations separated by at least 2 simulated seconds, with no new abnormal activity. Report normal after the common observation window with repeated normal evidence and no treatment. Report unresolved if the evidence remains insufficient. When a local task is active, propose only its next action. Evidence is timestamped and may age while the world advances.

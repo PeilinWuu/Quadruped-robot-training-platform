@@ -2,12 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
 import fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {DemoOrbit} from './demo-orbit.mjs';
 import {demoMiddleware} from './demo-plugin.mjs';
 import {ThermalEpisode,Navigation} from './episode-v3-thermal.mjs';
 import {ModelGateway} from './model-gateway.mjs';
 import {makePerceptionRecord,summarizeSegmentation} from './perception-adapter.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
+import {CandidateEpisode} from './candidate-episode.mjs';
+import {executeCandidatePlan} from './candidate-executor.mjs';
+import {hash} from './model-gateway.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 test('orbit rotate/pan/zoom changes only display state and bounds distance/pitch',()=>{
  const e=new ThermalEpisode(nav,{},17),state=JSON.stringify(e.export()),o=new DemoOrbit(),initial=o.pose();
@@ -73,4 +78,37 @@ test('local perception endpoint exposes actual runtime availability and validate
  const result=await request(middleware,'/fire-demo-api/local-perception',base);assert.equal(result.status,200);assert.equal(JSON.parse(result.body).source,'actual-local-model-inference');assert.equal(calls,1);
  for(const body of [{...base,sensorId:'spectator'},{...base,image:'file:///secret.png'},{...base,captureTick:-1}])assert.equal((await request(middleware,'/fire-demo-api/local-perception',body)).status,400);
  assert.equal(calls,1);
+});
+
+test('comparison save archives a hierarchical run with exact replay and hashed runtime sources',async()=>{
+ const directory=fs.mkdtempSync(join(tmpdir(),'fire-comparison-'));
+ fs.mkdirSync(join(directory,'runs'));
+ const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
+ const e=new CandidateEpisode(nav,geometry,{},17,'comparison-save');
+ const action={type:'suppressAndVerify',target:'tv',duration:5,verifySeconds:10};
+ const act=async primitive=>{
+  const result=e.command(primitive);
+  while(e.pending&&!e.done)e.step();
+  return result.ok?e.lastResult:result;
+ };
+ await act({type:'wait',duration:6});
+ const result=await executeCandidatePlan({action,proprioception:()=>e.proprioception(),canWork:target=>e.canSuppress(target),
+  getCandidates:()=>e.candidates().candidates,act,observe:async()=>{
+   const packets=['fixed-rgb','robot-rgb','robot-thermal'].map(sensorId=>({episodeId:e.id,tick:e.tick,simTime:e.time,sensorId,valid:false,image:null}));
+   e.recordObservation(packets);return packets;
+  }});
+ assert.equal(result.ok,true);
+ await act({type:'report',conclusion:'unresolved'});
+ const log={...e.export(),demoVersion:'fire-app-demo-v1',modelRun:{comparisonRun:'D01-B',experimentGroup:'B'}};
+ const middleware=demoMiddleware({comparison:{runs:['D01-B'],directory,maxCalls:8,real:false}});
+ const disabled=await request(middleware,'/fire-demo-api/model-decide?run=D01-B',{protocol:'fire-policy-candidates-v1',experimentGroup:'B'});
+ assert.match(disabled.body,/calls disabled/);
+ assert.equal((await request(middleware,'/fire-demo-api/save-run?run=D01-B',log)).status,200);
+ const run=join(directory,'runs','D01-B'),saved=JSON.parse(fs.readFileSync(join(run,'episode.json'),'utf8'));
+ assert.equal(saved.replayComparison.maxAbsoluteDifference,0);
+ for(const name of ['candidate-executor.mjs','survey-executor.mjs','candidate-atomic-prompt.txt','candidate-prompt.txt']){
+  assert.equal(saved.implementation[name],hash(fs.readFileSync(join(run,'source',name))));
+ }
+ assert.equal(saved.commands.some(c=>c.action.type===action.type),false);
+ assert.equal(saved.observations.length,9);
 });

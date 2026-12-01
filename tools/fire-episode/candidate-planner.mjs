@@ -34,6 +34,7 @@ export function visibilityAt(geometry,cell,target,screenPresent){
 export function generateCandidates(nav,geometry,{robot,tick,screenPresent=false}){
  if(geometry.sourceSha256!==nav.data.sourceSha256)throw Error('candidate geometry/navigation mismatch');
  const costs=reachable(nav,robot),candidates=[],targets=[];
+ const robotCell=geometry.cells.find(cell=>cell.index===nav.index(robot));
  const revision=`t${tick}-p${robot.map(v=>Math.round(v*10000)).join('_')}-s${screenPresent?1:0}`;
  for(const [target,info]of Object.entries(geometry.targets)){
   const center=[info.position[0],info.position[2]],pool=[];
@@ -62,7 +63,8 @@ export function generateCandidates(nav,geometry,{robot,tick,screenPresent=false}
      geometricVisibility:round(row.visible),lookAt:[...info.position]});
    }
   }
-  targets.push({id:target,position:[...info.position],observationCandidates:candidates.filter(c=>c.target===target&&c.role==='observe').length,
+  targets.push({id:target,position:[...info.position],currentGeometricVisibility:robotCell?round(visibilityAt(geometry,robotCell,target,screenPresent)):0,
+   observationCandidates:candidates.filter(c=>c.target===target&&c.role==='observe').length,
    workCandidates:candidates.filter(c=>c.target===target&&c.role==='work').length});
  }
  return {version:CANDIDATE_VERSION,revision,generatedAtTick:tick,geometrySourceSha256:geometry.sourceSha256,

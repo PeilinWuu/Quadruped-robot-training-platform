@@ -9,6 +9,7 @@ import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {candidateInput,validateAction,rebindCandidateAction} from './candidate-protocol.mjs';
 import {CandidateGateway,parseCandidateAction} from './candidate-gateway.mjs';
 import {executeSurvey} from './survey-executor.mjs';
+import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,candidateVerificationStatus} from './candidate-executor.mjs';
 import {DEVELOPMENT} from './suite.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
@@ -101,6 +102,9 @@ test('survey plans are bounded and their timestamped views remain historical req
   fetchImpl:async(url,options)=>{sent=JSON.parse(options.body);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({type:'survey',targets:['tv','stove']})}}]}));}});
  const reply=await gateway.decide(input);assert.equal(reply.ok,true);assert.deepEqual(reply.action,{type:'survey',targets:['tv','stove']});
  assert.equal(sent.messages[1].content.filter(c=>c.type==='image_url').length,6);assert.equal(reply.inspection.attachments.filter(a=>a.group==='history-0').length,3);
+ assert.deepEqual(sent.messages[1].content.filter(c=>c.type==='image_url').map(c=>c.image_url.detail),
+  ['high','high','high','low','low','low']);
+ assert.deepEqual(reply.inspection.attachments.map(a=>a.detail),['high','high','high','low','low','low']);
  const stale=structuredClone(input);stale.recentViews[0].tick=input.proprioception.tick;stale.recentViews[0].packets.forEach(p=>{p.tick=input.proprioception.tick;p.simTime=input.proprioception.simTime;});assert.throws(()=>gateway.inspect(stale),/recent view time/);
  const malformed=structuredClone(input);malformed.recentViews[0].packets[1].sensorId='spectator';assert.throws(()=>gateway.inspect(malformed),/sensor order/);
 });
@@ -114,4 +118,139 @@ test('local survey executor replans every target, captures each arrival, and sto
   move:async()=>{moves++;return {ok:false,reason:'blocked'};},observe:async()=>{throw Error('must not observe after failed move');}});
  assert.equal(stopped.ok,false);assert.equal(stopped.reason,'blocked');assert.equal(stopped.views.length,0);assert.equal(moves,1);
  const unreachable=await executeSurvey({targets:['tv'],getCandidates:()=>[],move:async()=>({ok:true}),observe:async()=>[]});assert.equal(unreachable.reason,'no-observation-candidate:tv');
+});
+
+const suppressionPlan={type:'suppressAndVerify',target:'tv',duration:5,verifySeconds:10};
+function planHarness(e,overrides={}){
+ const commands=[];
+ const dependencies={action:suppressionPlan,proprioception:()=>e.proprioception(),getCandidates:()=>e.candidates().candidates,
+  canWork:target=>e.canSuppress(target),act:async action=>{
+   commands.push(action.type);
+   const issued=act(e,action);
+   return issued.ok?e.lastResult:issued;
+  },
+  observe:async()=>{
+   const packets=['fixed-rgb','robot-rgb','robot-thermal'].map(sensorId=>({
+    episodeId:e.id,sensorId,tick:e.tick,simTime:e.time,valid:false,image:null}));
+   e.recordObservation(packets);
+   return packets;
+  },...overrides};
+ return {commands,execute:()=>executeCandidatePlan(dependencies)};
+}
+test('suppression plan moves to work, consumes bounded resources and samples at exact primitive boundaries',async()=>{
+ const e=make();act(e,{type:'wait',duration:6});
+ const {commands,execute}=planHarness(e),result=await execute();
+ assert.equal(result.ok,true);
+ assert.deepEqual(commands,['moveTo','suppress','wait','wait']);
+ assert.equal(result.views[0].tick,result.steps[1].finishedTick);
+ assert.equal(result.views[2].tick-result.views[0].tick,200);
+ assert.equal(result.views[2].tick-result.views[1].tick,40);
+ assert.ok(result.views.every(v=>v.packets.length===3&&v.packets.every(p=>p.tick===v.tick&&p.simTime===v.tick*.05)));
+ assert.ok(Math.abs(e.proprioception().resources-13)<1e-9);
+ assert.equal(e.commands.some(c=>c.action.type==='suppressAndVerify'),false);
+ const restored=replayCandidates(e.export(),nav,geometry);
+ assert.deepEqual(restored.state(),e.state());
+ assert.deepEqual(restored.events,e.events);
+ assert.deepEqual(restored.observations,e.observations);
+});
+
+test('suppression plan fails early for an unreachable pose, insufficient resources, or changed work geometry',async()=>{
+ for(const [e,overrides,expected] of [
+  [make(),{getCandidates:()=>[]},'no-reachable-work-candidate'],
+  [make({resource:4}),{},'insufficient-resource-for-duration'],
+  [make({scenario:'stove'}),{},'no-reachable-work-candidate'],
+ ]){
+  const {commands,execute}=planHarness(e,overrides);
+  assert.equal((await execute()).reason,expected);
+  assert.deepEqual(commands,[]);
+ }
+ const e=make(),{commands,execute}=planHarness(e,{canWork:()=>({ok:false,reason:'work-line-of-sight-unavailable'})});
+ assert.equal((await execute()).reason,'work-line-of-sight-unavailable');
+ assert.deepEqual(commands,['moveTo']);
+ assert.equal(e.resources,18);
+ for(const action of [{...suppressionPlan,target:'wall'},{...suppressionPlan,duration:16},
+  {...suppressionPlan,verifySeconds:3},{...suppressionPlan,duration:NaN},{...suppressionPlan,extra:1}]){
+  assert.ok(validateAction(action));
+ }
+ assert.equal(make().command(suppressionPlan).reason,'requires-local-executor');
+});
+
+test('observation windows produce synchronized middle and final samples with no hierarchical prefetch',async()=>{
+ const e=make(),action={type:'wait',duration:12};
+ const {execute,commands}=planHarness(e,{action}),result=await execute();
+ assert.deepEqual(commands,['wait','wait']);
+ assert.deepEqual(result.views.map(v=>v.tick),[120,240]);
+ for(const type of ['survey','suppressAndVerify','wait','moveTo','suppress'])assert.equal(canPrefetchCandidate({type},'B'),false);
+ assert.equal(canPrefetchCandidate(action,'A'),true);
+ assert.deepEqual(replayCandidates(e.export(),nav,geometry).state(),e.state());
+});
+
+test('15-second report delay refreshes a matching public pair and rejects occlusion, renewed heat or conflicting work',async()=>{
+ const action={type:'report',conclusion:'controlled'};
+ const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,rgb:{warmChangePixels:0},
+  thermal:{hotPixels:0,peakRelative:.02}});
+ const history=[{action:suppressionPlan,finishedTick:120,result:{steps:[{action:{type:'suppress'},finishedTick:50,result:{used:5}}]}}];
+ const readings=[cold(70),cold(120)];
+ const input={conclusion:action.conclusion,captureTick:120,initialTarget:'tv',frames:readings,history};
+ assert.equal(legacyProposalExpired(action,300,'A'),true);
+ assert.equal(legacyProposalExpired(action,300,'B'),false);
+ let tick=420;
+ const result=await confirmCandidateReport({observe:async()=>readings.push(cold(tick)),review:()=>reviewCandidateReport(input),
+  wait:async action=>{assert.deepEqual(action,{type:'wait',duration:2});tick+=40;return {ok:true};}});
+ assert.deepEqual(result.observationTicks,[420,460]);
+ assert.equal(reviewCandidateReport({...input,conflictingAction:true}).reason,'report-conflicting-action-since-capture');
+ assert.equal(reviewCandidateReport({...input,frames:[...readings,{...cold(480),visibility:0}]}).reason,'report-target-surface-not-observable');
+ assert.equal(reviewCandidateReport({...input,frames:[...readings,{...cold(480),valid:false}]}).reason,'report-current-sensors-unavailable');
+ assert.equal(reviewCandidateReport({...input,frames:[...readings,{...cold(480),thermal:{hotPixels:50}}]}).reason,'report-current-surface-still-hot');
+ assert.equal(reviewCandidateReport({...input,frames:[cold(480)]}).reason,'report-missing-spaced-observations');
+});
+
+test('candidate gateway confines group A to atomic actions and group C recomputes image-only summaries',()=>{
+ const e=make(),input=imageInput(e),gateway=new CandidateGateway({nav,geometry});
+ input.experimentGroup='A';
+ assert.match(gateway.inspect(input).systemPrompt,/wait/);
+ assert.doesNotMatch(gateway.inspect(input).systemPrompt,/survey|suppressAndVerify/);
+ assert.throws(()=>parseCandidateAction({choices:[{finish_reason:'stop',message:{content:JSON.stringify(suppressionPlan)}}]},e.candidates(),'A'),/unavailable/);
+ input.experimentGroup='B';
+ input.history=[{tick:0,action:suppressionPlan,result:{ok:true,reason:'complete',action:suppressionPlan.type}}];
+ assert.deepEqual(gateway.cleanInput(input).history[0].action,suppressionPlan);
+ assert.equal(gateway.cleanInput(input).surfaceThermalPixels,undefined);
+ const past=structuredClone(input.packets);
+ act(e,{type:'wait',duration:3});
+ const withSummary=imageInput(e);
+ withSummary.experimentGroup='C';
+ withSummary.recentViews=[{tick:0,packets:past}];
+ withSummary.fixedRgbReference=past[0];
+ withSummary.surfaceThermalPixels={injectedLabel:'must not cross'};
+ const clean=gateway.cleanInput(withSummary);
+ assert.equal(clean.surfaceThermalPixels.current.tick,60);
+ assert.equal(clean.surfaceThermalPixels.history[0].tick,0);
+ assert.equal(clean.surfaceThermalPixels.current.valid,true);
+ assert.equal(typeof clean.surfaceThermalPixels.current.peakRelative,'number');
+ assert.equal(clean.fixedRgbChangePixels.current.warmChangePixels,0);
+ assert.equal(clean.fixedRgbChangePixels.history[0].blueChangePixels,0);
+ assert.equal(gateway.inspect(withSummary).attachments.length,6);
+ assert.doesNotMatch(gateway.inspect(withSummary).metadataText,/fixedRgbReference|data:image\/png/);
+ assert.doesNotMatch(gateway.inspect(withSummary).metadataText,/injectedLabel|must not cross/);
+});
+
+test('public verification status matches clearance evidence and is allowlisted on the wire',()=>{
+ const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,rgb:{warmChangePixels:0},
+  thermal:{hotPixels:0,peakRelative:.02}});
+ const e=make(),gateway=new CandidateGateway({nav,geometry});
+ act(e,{type:'wait',duration:12});
+ const input=imageInput(e),frames=[cold(180),cold(240)];
+ const status=candidateVerificationStatus({tick:240,frames,history:[],initialTarget:'tv'});
+ assert.deepEqual(status,{elapsedSimSeconds:12,normalWindowReached:true,observationTick:240,suppressionCount:0,
+  conclusion:'normal',spacedCoolOrNormalPairReady:true,reason:'public-evidence-confirmed',observationTicks:[180,240]});
+ const occluded=[frames[0],{...frames[1],visibility:0}];
+ assert.equal(candidateVerificationStatus({tick:240,frames:occluded,history:[],initialTarget:'tv'}).reason,'target-surface-not-observable');
+ input.verificationStatus={...status,elapsedSimSeconds:999,normalWindowReached:false,secretTruth:'hidden'};
+ assert.deepEqual(gateway.cleanInput(input).verificationStatus,status);
+ const bad={...input,verificationStatus:{...status,observationTicks:[201,240]}};
+ assert.throws(()=>gateway.cleanInput(bad),/verification pair/);
+ input.experimentGroup='A';
+ const inspection=gateway.inspect(input);
+ assert.equal(JSON.parse(inspection.metadataText).verificationStatus,undefined);
+ assert.deepEqual(inspection.attachments.map(a=>a.detail),['high','high','high']);
 });

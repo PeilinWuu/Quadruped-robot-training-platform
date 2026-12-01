@@ -13,15 +13,15 @@
 ## 工作区和运行入口
 
 - 仓库：`C:\Users\Administrator\Documents\quadruped_robot_research`
-- 当前浏览器工作台：`http://127.0.0.1:5173/?view=fire-demo`
-- 开发启动：在仓库根目录运行 `npm run dev`，主应用与同源本地 API 一起启动。
+- 当前默认工作台：`http://127.0.0.1:5173/`（直接进入火情研究工作台，`?view=fire-demo` 仍兼容；已归档的旧版 GS/认证界面可通过 `?view=legacy-platform` 访问）。
+- 开发启动：在仓库根目录运行 `npm run dev:fire`（仅启动工作台与同源本地火情 API）或 `npm run dev`（同时启动旧版后端）。
 - 火情案例工作台包含三路推理观测；可拖动的 3D 展示视角独立于传感器输入。
 - 近期重点文档：
   - `docs/CURRENT_RESEARCH_STATUS.md`：当前实现、真实运行记录、限制和下一步，以这里的最新记录为主。
   - `tools/fire-episode/MODEL_INTEGRATION.md`：模型请求、提示词、协议校验、凭据与调用限制。
   - `tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md`：本地视觉推理、人工审核和训练前数据流程。
   - `tools/fire-episode/VISUAL_NAVIGATION.md`：模型图像选点导航及已有地图依赖。
-  - `docs/SIMULATION_RESEARCH_AUDIT.md`、`docs/IROS_RESEARCH_PLAN.md`：研究审计和历史规划；新工作应先核实现状，不要默认旧计划仍是当前能力。
+  - `docs/archive/SIMULATION_RESEARCH_AUDIT.md`、`docs/archive/IROS_RESEARCH_PLAN.md`：已归档研究审计和历史规划；新工作应先核实现状，不要默认旧计划仍是当前能力。
 
 ## 架构与研究现状
 

@@ -1,4 +1,10 @@
-# 室内火情回合 V2
+# 室内火情回合与研究工作台 (`tools/fire-episode/`)
+
+> **目录文件分组速查**（为保证 `demo-plugin.mjs` 保存回合时的 37 个源码 SHA-256 校验与旧版评估兼容，核心 `.mjs` / `.txt` / `.json` 文件名保持原样不变）：
+> - **当前主工作台（`5173` 默认入口）**：`demo.*`、`local-task-runtime.mjs`、`local-perception.mjs`、`local-vision-worker.py`、`perception-adapter.mjs`、`demo-model.json`
+> - **动态候选与 `survey` 导航（当前规划实验主底座）**：`candidate-*`、`survey-executor.mjs`、`prepare_candidates.py`
+> - **图像像素选点导航**：`visual-*`、`prepare_visual_geometry.py`、`verify_visual_runs.mjs`
+> - **保留基线与离线审计（`8206` / `8207` / `8208`）**：`episode*.mjs`、`protocol*.mjs`、`model-gateway.mjs`、`model-prompt*`、`context*`、`task-ledger.mjs`、`observation-memory.mjs`、`thermal-lab*`、`suite*`、`evaluate-*`
 
 2026-11-18 应用更新：主应用默认启用[图像选点导航](VISUAL_NAVIGATION.md)。模型选择当前 RGB 的地面像素，执行器使用模拟深度与已有完整导航地图转换为可达落脚点；疑似火源另行标注。旧候选点/固定点保留对照；脚本与规则在对照模式运行。新协议和日志独立，未训练导航模型。
 

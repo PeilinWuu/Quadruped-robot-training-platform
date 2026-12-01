@@ -1,6 +1,81 @@
 # 当前研究状态与下一步
 
-更新：2026-11-30。当前研究规划入口；后续在本文维护进度，不按每次调整新增一套计划。
+更新：2026-12-01。当前研究规划入口；后续在本文维护进度，不按每次调整新增一套计划。
+
+**2026-12-01 第一阶段封存，完整开发集真实对照**
+
+网页工作台默认进入动态候选 C 组。切换 A/B/C 会重置回合并预览新输入。在视觉和固定点位模式中，策略组选择禁用。浏览器实测首次打开和手动重置都能建立 C 组的 tick 0 固定 RGB 参考帧，输入预览未发起模型调用。
+
+| 组别 | 通过 | 可解条件通过 | 抑制 | 处置 / 正常复核 | 误报 / 误用资源 | 平均调用 | 平均单次墙钟 | 总 tokens | 超时 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 7/12 | 7/11 | 9/12 | 6/12 / 5/12 | 0 / 0 | 3.92 | 16.55 s | 442,625 | 5 |
+| C | 9/12 | 9/11 | 8/12 | 8/12 / 7/12 | 0 / 0 | 4.00 | 14.84 s | 510,128 | 3 |
+
+补跑中，D05、D07、D12 两组均受控通过。D03 两组处置均未抑制火源，最终超时。D06 两组均抑制火源，B 的观察等待跨过 120 秒，C 的末次等待提议返回过晚。D08-B 已抑制火源但末轮报告过晚，D08-C 受控通过。完整 12 关中，C 比 B 多通过 D04、D08，B 的抑制数高一局来自 D02。每个组别和条件各一局，结果用于封存当前开发基线。
+
+两批均为 `gpt-6.1-sol`、`jobs=1`、每局最多 8 次调用。B 与 C 各自的 prompt SHA-256 跨批匹配，共用 config SHA-256。95 条调用无重叠；24 局在 Chromium 中以各自归档源码独立重放，严格误差 0。Node 跨运行时复核的最大差异为 `1.73e-18`，来自 D07-B 派生烟雾值的浮点末位。另核对 960 项归档源码 SHA-256，并锁定这些源码的 Git 检出换行格式。固定 15 秒注入结果仍为 A 0/12、B/C 各 10/12。评测范围为 D01–D12 开发集。
+
+```powershell
+node tools/fire-episode/summarize-dev12.mjs 2026-12-01T12-19-44-012Z-real-d097b26c
+```
+
+原始批次与生成报告保存在本地实验目录。汇总只读取三个原始批次，通过校验后写出总表。 [12 关明细与失败分类](../outputs/fire_app_demo/comparisons/dev12-real-summary.md) · [结构化总表](../outputs/fire_app_demo/comparisons/dev12-real-summary.json)
+
+**2026-12-01 动态候选串行复测与观测输入精修**
+
+- 真实对照强制 `--jobs 1`，离线注入可并发。本机 Edge 默认无头 WebGL 使用 RTX 4060 / D3D11，两批均未触发软件渲染回退。
+- B/C 当前三路图保持高精度，最多两组历史图改为低精度。组包审计逐附件记录实际 `detail` 与原始 PNG 哈希。B/C 的 `verificationStatus` 与报告执行器共用公开证据规则，给出观察窗、已执行处置次数、最近观测 tick、间隔证据对与阻塞原因。C 额外对有效 PNG 重算热像统计，以及相对 tick 0 固定 RGB 的暖色和蓝色变化像素数。仿真仍按 120 秒上限推进，沿用原评分器和原子回放。
+- 固定注入 15 秒延迟覆盖 D01–D12 的 36 局。A 通过 0/12、全部超时，B/C 各通过 10/12、各 2 局超时。A/B/C 抑制率均为 9/12，B/C 的处置与正常复核分别为 10/12 和 9/12，两类证据指标可同时成立。三组误报和误用资源均为 0，无实际模型请求。D03 的处置未抑制火源，D06 已抑制但注入策略继续提议处置直至超时。36 局同浏览器回放全部严格相等，跨浏览器与 Node 最大浮点差为 `6.94e-18`，1,440 项源码哈希匹配。详见 [36 局注入报告](../outputs/fire_app_demo/comparisons/2026-12-01T11-36-49-431Z-injected-8ae277ad/comparison.md)。
+
+真实复测使用同批串行的 `gpt-6.1-sol` B/C，各跑 D01、D02、D04、D09、D10、D11，逐条件交替，单局调用上限同为 8。A 引用上一轮 `jobs=4` 的历史基线，B 的上一轮数据用于延迟对比。
+
+| 批次 | 通过 | 抑制 | 处置复核 / 正常复核 | 误报 / 误用资源 | 平均调用 | 平均单次浏览器等待 | 已报告总 tokens | 超时 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 历史 A，4 路 | 0/6 | 0/6 | 0/6 / 0/6 | 0 / 0 | 7.50 | 13.83 s | 304,808（44/45） | 2 |
+| 历史 B，4 路 | 1/6 | 3/6 | 1/6 / 1/6 | 0 / 0 | 4.00 | 25.13 s | 235,420（24/24） | 5 |
+| 本轮 B，1 路 | 4/6 | 4/6 | 3/6 / 3/6 | 0 / 0 | 3.83 | 14.66 s | 217,180（23/23） | 2 |
+| 本轮 C，1 路 | 5/6 | 3/6 | 4/6 / 4/6 | 0 / 0 | 4.17 | 13.53 s | 263,097（25/25） | 1 |
+
+九图请求的平均网关响应从历史 B 的 33.35 秒降到本轮 B 的 17.51 秒和 C 的 17.66 秒。平均 input tokens 分别为 12,436、13,183、12,510。25 条九图 trace 均实发 3 高、6 低，服务商回报的输入量未下降。前后批次同时改变并发、历史图精度、提示词及操作轨迹，延迟差无法归因到其中单一因素，也无法据此判断服务商如何计量低精度图。B/C 各条件仅一局，C 的通过差异是本批观测。
+
+- D02-B 用两次 5 秒处置抑制火源，`controlled` 提议基于 104.55 秒的观测，回合满 120 秒后尚未执行。D02-C 两次只用 5+4 秒，独立评分显示火源未被抑制，下一次换位提议到达时世界已结束。
+- D04-B 和 C 均在复燃后重新处置。B 的完成报告在 118.55 秒到达，2 秒补采跨过回合上限。C 的报告完成了核验。D09/D10 的四个回合各只执行一次模型发出的观察等待，随后报告正常。12 局均只调查一次。
+- 48 条真实调用的时间区间无重叠。12 局同浏览器和 Node 回放最大差异都为 0。复核 480 项归档源码哈希、306 个图像附件、48 个就绪度输入，并从存档 PNG 复算 C 组各 53 条固定 RGB 及热像摘要，结果一致。五项自动化检查全部通过，火情测试 96 项，全量测试 175 项。详见 [真实批次报告](../outputs/fire_app_demo/comparisons/2026-12-01T11-40-10-721Z-real-0883b996/comparison.md)。
+
+```powershell
+node tools/fire-episode/compare-candidate-modes.mjs --mode injected --delay 15 --groups A,B,C --cases all
+node tools/fire-episode/compare-candidate-modes.mjs --mode real --jobs 1 --groups B,C --cases D01,D02,D04,D09,D10,D11 --max-calls 8
+```
+
+**2026-12-01 动态候选分层处置与报告复核**
+
+- `suppressAndVerify` 在公开地图上选择可达工作位，复查几何和资源，执行原子处置后驻留采样。处置刚结束、验证窗口结束前 2 秒及结束时分别采三路同步图。最近两组历史图保留原时刻，当前图单独提交。至少 4 秒的 `wait` 在中途和结束采样。动态候选 B/C 组在本地技能期间不预取下一次模型决定。
+- B/C 组收到完成报告后会检查有无冲突动作、当前同步传感器、可见性和近期分隔至少 2 仿真秒的证据。已有合格观测但因网络延迟超出评分时间窗时，可用一次有界 2 秒等待补采。执行侧只使用公开回执、姿态、候选几何与传感器像素，真实抑制与误报仍由原评分器独立判定。A 组仅开放原子动作，保留此前的报告时效和预取，用于对照。
+- 对 20 个已有真实回合做了离线归因。12 月 1 日的 4 个动态候选回合中，1 局有 8 次连续旧候选失败，1 局在处置后过早预取，2 局超时且未有效复核，2 局因输入接口失败而结束。该批没有直接记录 `report` 过期。另用固定 15 秒延迟重现时效门槛，并验证 B 组按公开证据处理延迟报告。
+- 视觉探针用冻结的 V2/V3 和工作台保存的三路图，单独问可见性、RGB 烟火、热级和趋势。首批 8 次真实请求有 5 条有效回复，字段正确数分别为 5/5、4/5、4/5、5/5。改清楚输出格式后，对晚期冷却、复燃、正常做饭重取了有效回复，并加入 D11 明火而低位热像全暗的一组。模型把复燃回升误作稳定、把可见高热灶台判为中热。D09 屏幕变化和 D11 遮挡均有正确判断。参考由事后模拟器重演与渲染可见性标记生成，RGB 阈值是仿真代理，样本也共享资产。C 组为单独消融，网关仅由有效 PNG 重算热像像素统计。
+- 实验产物在 `outputs/fire_app_demo/perception-probe/` 与 `outputs/fire_app_demo/comparisons/`。每次对照建独立批次目录，分组保存逐局评分、调用用量、原始 trace、图像与源文件哈希。B 组真实 D01 的延迟报告从 tick 1192 发出，tick 2071 收到，补采 tick 2071/2111 后依证据提交，3 次真实调用。
+
+核心六条件的真实 A/B 对照各完成 6 局，每局上限 8 次。A/B 分别通过 0/6 和 1/6，火源抑制 0/6 和 3/6，有效处置复核 0/6 和 1/6。按评分器单列的正常证据指标为 0/6 和 1/6，它可与受控报告同时为真。两组误报完成及误用资源均为 0。A/B 每局平均调用 7.5 和 4.0，已报告 token 304,808（44 次有用量）和 235,420（24 次有用量），累计浏览器请求等待 622.38 秒和 603.08 秒。A 有 4 局耗尽调用预算、2 局仿真超时，B 有 5 局仿真超时。D02-B 已抑制火源且 D09-B 已提议正常，两个报告均在世界结束后返回。当前真实结果支持 D01 复核闭环成立，六条件中整体稳定性仍受响应延迟和重复调查影响。
+
+12 局新真实过程保存时的回放最大状态差异均为 0。额外核对 480 项归档源码 SHA-256、69 条原始调用 trace 和 288 个实际图像附件绑定。8 份旧动态候选日志仍可回放，其中 1 份复现了原有的 `4.34e-19` 浮点差。真实批次目录为 `outputs/fire_app_demo/comparisons/2026-12-01T08-43-19-467Z-real-92067cb9/`。
+
+固定注入 15 秒延迟的六条件 A/B/C 对照使用渲染图像和同一个确定性规则，实际模型调用为 0。A 组抑制 4 局但 6 局都超时，16 次提议触及旧时效门槛。B/C 各通过 6/6，4 个异常条件均抑制，正常条件 D09/D10 均正确报告，平均 3.17 次提议，误报与误用资源为 0。注入模式验证时序契约，B/C 的规则相同。注入批次目录为 `outputs/fire_app_demo/comparisons/2026-12-01T08-54-54-457Z-injected-3a2ea2ea/`，浏览器与 Node 间的最大浮点差为 `6.94e-18`。
+
+C 组另做 D04、D11 两局真实消融。D11 用 3 次调用通过，D04 用 3 次调用后超时，误报与误用资源均为 0，两个回合的回放最大状态差异均为 0。另从保存图像复算了 13 条热像像素摘要，与发给模型的内容一致。该批只有两例且请求延迟不同，结果尚不足以判断摘要带来的整体收益。批次目录为 `outputs/fire_app_demo/comparisons/2026-12-01T08-59-11-382Z-real-f56957c1/`。
+
+```powershell
+node tools/fire-episode/probe-perception.mjs --inspect
+node tools/fire-episode/probe-perception.mjs --real
+node tools/fire-episode/compare-candidate-modes.mjs --mode injected --groups A,B,C --delay 15 --jobs 1
+node tools/fire-episode/compare-candidate-modes.mjs --mode real --groups A,B --jobs 1 --max-calls 8
+node tools/fire-episode/compare-candidate-modes.mjs --mode real --groups C --cases D04,D11 --jobs 1 --max-calls 6
+```
+
+真实模式启动前用 `powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Status` 检查 DPAPI 状态。对照脚本默认使用本机 Edge 和 Codex 自带的 Playwright，需使用其它 Playwright 安装时可以传入 `--playwright-module`。默认集为 D01、D02、D04、D09、D10、D11。两组每局共享场景、资源和 120 秒仿真预算，逐步 A 组和本地技能 B 组的提示词与动作合同分别记录。
+
+**2026-12-01 `survey`/候选重定位真实验证与工程收敛：**
+- **4 次 `gpt-6.1-sol` D01 动态候选真实回合调试记录**：`2026-12-01T06-19-07-616Z-151e933e` 与 `06-25-04-288Z-89a7bc89` 在首次 `survey` 后因 `HTTP 400: invalid public action history` 失败（已在 `candidate-gateway.mjs` 修复历史动作与 `recentViews` 校验）；`06-30-56-717Z-009ac26b` 完成 11 次请求但因网络延迟后旧候选 ID 过期连续移动失败并超时（已在 `candidate-protocol.mjs` 与 `demo-viewer.mjs` 增加同 `target + role` 候选重绑定 `rebindCandidateAction`）；最新 `06-50-49-052Z-4d81e0aa` 已完整跑通修复链路：`survey(["tv","stove"])` 采集 `tick 202/305` → 延迟后 `moveTo` 成功触发候选重绑定并到达电视工作点 → `suppress` 于 `65.75s` 抑制电视火源（`truthControlled: true`）。同时该局也暴露出下一个瓶颈：处置后两次短 `wait 3s` 期间单次请求墙钟耗时达 `16.8–20.9s`，第 7 次请求尚未执行即触及 `120s`（`tick 2400`）时限，回合以 `timeout / unresolved`（`verified: false`）结束。
+- **工程入口与仓库整理**：主应用默认打开 `http://127.0.0.1:5173/` 直接进入火情研究工作台（`?view=fire-demo` 兼容），旧版 `office_01` GS 监控/登录界面退居 `?view=legacy-platform`；阶段性历史文档归档至 `docs/archive/`，一次性 GS 网格探测脚本归档至 `scripts/archive/gs-mesh-probes/`，本地冗余临时目录（`tmp/`、`output/` 及重复交付 `.zip`/早期草稿）已清理，运行时与基线所需 `outputs/` 资产完整保留。
 
 本次先复核源码与资产，再按用户授权完成独立 M1 研究入口及 V2 模型接入前验证，并在浏览器中运行闭环。未重新训练模型、重新求解原始 Pyro 或操作真实 Go2；历史训练指标均注明来源。旧 IROS 计划、仿真审计及 LLM 巡检方案保留作为历史依据。
 
@@ -345,6 +420,6 @@ flowchart TD
 - 当前运行与定位限制：`src/features/gaussian-viewer/room-fire/RoomFireRuntime.ts`、`src/services/room-fire/roomFireService.ts`、`fireLocalization.ts`
 - 热像入口：`src/features/gaussian-viewer/room-fire/roomThermal.ts`、`src/features/gaussian-viewer/thermal/thermalMath.ts`
 - RGB 训练：`tools/fire-vision/pilot.py`；火场预测训练：`tools/fire-dataset/`
-- 历史研究依据：`docs/IROS_RESEARCH_PLAN.md`、`docs/SIMULATION_RESEARCH_AUDIT.md`、`docs/LLM_SIMULATION_EXPERIMENT_PLAN.md`
+- 历史研究依据：`docs/archive/IROS_RESEARCH_PLAN.md`、`docs/archive/SIMULATION_RESEARCH_AUDIT.md`、`docs/archive/LLM_SIMULATION_EXPERIMENT_PLAN.md`
 
 **下一项具体工作：在固定 9 图预算下比较历史选择方式，优先覆盖最新趋势；扩展独立完整过程与遮挡/缺帧审查，再冻结提示词、环境和预算运行模型记忆对照。训练开始前先落实按完整过程划分与可审核监督。**

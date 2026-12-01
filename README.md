@@ -1,83 +1,84 @@
-# 建筑火灾四足机器人训练平台
+# 室内火情四足机器人研究工作台
 
-基于 **React / TypeScript / Tauri / PlayCanvas** 的研究型桌面应用，用于室内 Gaussian Splatting（GS）场景浏览、火场回放、深度与相对热像展示，以及 Go2 机器人运动和局部碰撞交互。仓库另含 MuJoCo + Convex MPC 原生仿真模块。
+面向室内火情场景的**多模态主动感知、低频高层任务规划与本地复核执行**研究工作流（基于 PlayCanvas / React / Vite / Node 本地网关与 Go2 官方网格）。
 
-当前重点是主界面的火场观感与机器人展示。前端火焰、热像和空气墙不能直接作为机器人训练真值；真实训练数据管线属于下一阶段。
+- **当前主线入口**：[研究进展与实验状态](docs/CURRENT_RESEARCH_STATUS.md) · [项目交接说明](docs/ANTIGRAVITY_HANDOFF.md) · [文档总导航](docs/README.md)
+- **模型与训练文档**：[模型接入与协议合同](tools/fire-episode/MODEL_INTEGRATION.md) · [训练前本地感知与审核](tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md)
 
-[快速开始](docs/GETTING_STARTED.md) · [数据准备](docs/DATA_ASSETS.md) · [开发贡献](CONTRIBUTING.md) · [架构](docs/ARCHITECTURE.md) · [全部文档](docs/README.md)
+---
 
-**受邀共同开发者请先看 [完整展示上手入口](docs/COLLABORATOR_QUICKSTART.md)**：从 [夸克网盘](https://pan.quark.cn/s/4a16f7a62ef6) 下载共享资产包，执行 `npm run assets:setup -- <本地资产包路径>`，即可校验并配置全部展示数据。
-
-**参与火灾求解、场景处理或原生物理研究，请使用 [后端研究入口](research/README.md)**，并下载独立的 [研究输入包（夸克网盘）](https://pan.quark.cn/s/083d85b8dd33)。入口提供定制 FieryGS 源码恢复、可迁移路径的最小求解命令和原生测试流程。展示包不包含这些研究输入；从照片重建 office_01 的原始材料目前仍缺失。
-
-## 快速启动桌面应用
-
-Windows x64，安装 Node.js 24、Rust MSVC 工具链、Visual Studio 2022 C++ Build Tools 和 WebView2 后，在 PowerShell 执行：
+## 1. 快速启动与常用命令
 
 ```powershell
-git clone https://github.com/PeilinWuu/Quadruped-robot-training-platform.git
-cd Quadruped-robot-training-platform
-npm ci
-npm run tauri -- dev
-```
-
-这会打开桌面窗口，并自动生成 Go2 可视模型、启动 Vite。首次使用自行注册本地账号；桌面账号与浏览器账号独立。通过场景库导入自己的 `.sog` 文件（不超过 50 MiB）。
-
-**仓库不含 office_01 GS 场景和火焰回放数据，也不自动下载它们。** 没有这些数据仍可启动应用、开发 UI；完整火场演示需要另行准备[外部数据](docs/DATA_ASSETS.md)。当前桌面启动不会自动构建 MuJoCo。
-
-仅开发浏览器 UI：
-
-```powershell
-npm run build:go2-visuals
+# 启动默认火情研究工作台（仅启动 Vite + 同源本地火情 API，端口 5173）
+npm run dev:fire
+# 或同时启动旧版 Express 认证后端：
 npm run dev
 ```
 
-打开 `http://localhost:5173`。浏览器模式启动 Express 认证 API，但不支持桌面场景库导入和原生仿真。
+打开 `http://127.0.0.1:5173/` 即可**直接进入火情案例工作台**（`?view=fire-demo` 仍兼容；已归档的旧版 `office_01` GS 监控大屏可通过顶部按钮或 `?view=legacy-platform` 访问）。
 
-## 当前能力与边界
+工作台默认选择**动态候选导航和 C 组**，启用多目标调查、本地处置复核、核验就绪度及公开热像和固定 RGB 像素摘要。策略组下拉框可切换 B（闭环技能与核验就绪度）或 A（原子动作基线），切换后从回合初始时刻重新采样。也可切换到模型自主选点或固定点位模式。
 
-| 模块 | 当前状态 |
-| --- | --- |
-| GS 场景 | 本地 SOG 导入、持久化、朝向调整、相机交互 |
-| 火场 | FieryGS 离线结果回放；V1 桌子/沙发/窗帘多点展示，V2 为可选实验 |
-| 遮挡与深度 | 实际 GS 深度捕获，GPU 逐帧火焰遮挡；面板低频回读 |
-| 热像 | V1 气体/固体仿真温度生成相对热像；不是摄氏度或标定热相机输出 |
-| 展示机器人 | 官方 Go2 网格、程序化步态、WASD/QE、office_01 矩形空气墙 |
-| 台阶 | 卡座入口局部四足站立 IK 样例；未实现连续跨阶行走 |
-| 原生仿真 | 独立 C++ MuJoCo + 平地 Convex MPC；需单独准备和构建 |
-| 业务面板 | 部分场景、环境指标和训练曲线仍为 Mock；右侧 Mock RGB/LiDAR 已移除 |
-| 后续工作 | 训练数据、自主搜索、真实传感器、ROS 2/实体机器人、GS 与物理碰撞配准 |
+```powershell
+# 运行火情工作台、候选/视觉导航、网关与上下文合同测试
+npm run test:fire
 
-主视口第一人称相机仍保留。它与已移除的 Mock 第一人称传感器板块是不同功能。
-
-## 文档导航
-
-| 想做什么 | 文档 |
-| --- | --- |
-| 拉取、安装、启动或打包 | [快速开始](docs/GETTING_STARTED.md) |
-| 准备 GS、火焰、热像与机器人资产 | [数据与资源](docs/DATA_ASSETS.md) |
-| 理解服务、渲染和原生模块 | [系统架构](docs/ARCHITECTURE.md) |
-| 修改代码、测试、提交 PR | [贡献指南](CONTRIBUTING.md) |
-| 人工验收 | [测试与验收](docs/TESTING.md) |
-| 排查启动、文件锁、资源缺失 | [故障排查](docs/TROUBLESHOOTING.md) |
-| 查看已知限制与研究方向 | [路线图](docs/ROADMAP.md) |
-| 继续当前桌椅材料燃烧开发 | [燃烧开发入口](docs/FIRE_DEVELOPMENT.md) |
-| 查阅专项设计、历史审计 | [文档索引](docs/README.md) |
-
-## 目录
-
-```text
-src/                       React UI、服务、GS/火焰/深度/机器人渲染
-server/                    浏览器认证 API 与 SQLite
-src-tauri/                 Rust 桌面入口、认证、场景库、仿真管理
-native/mujoco-sidecar/      C++ MuJoCo 与 MPC、原生测试
-public/                    已纳入版本控制的小型资源；生成模型被忽略
-scripts/                   依赖准备、资源导出、构建与专项验收
-tools/                     实验页面和离线转换工具
-docs/                      使用、开发、架构与专题文档
-.github/                   CI、Issue 与 PR 模板
+# 常规工程校验（TypeScript / Lint / 全量单元与前端测试 / 生产构建）
+npm run typecheck
+npm run lint
+npm test
+npm run build
 ```
 
-## 许可与贡献
+模型 API 凭据通过当前 Windows 用户的 DPAPI 加密存储在仓库外的 `%LOCALAPPDATA%\QuadrupedFireResearch\model-key.dpapi`（禁止写入仓库或打印到日志）：
 
-欢迎通过 Issue 描述问题、通过 PR 提交改动，流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。仓库当前没有声明项目自身的统一开源许可证；不要将公开可访问等同于已获得任意再分发授权。第三方模型、运动片段和库各自遵循其许可证，位置见[资源与许可说明](docs/DATA_ASSETS.md#许可与来源)。
+```powershell
+# 检查本机当前用户是否已配置凭据（不输出密钥内容）
+powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Status
+# 按提示输入 API Key 写入当前用户 DPAPI
+powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Set
+```
+
+---
+
+## 2. 研究边界与当前能力（实事求是口径）
+
+| 模块 | 当前已实现能力 | 明确边界（不可越界表述） |
+| --- | --- | --- |
+| 传感器输入 | 同步采集**固定 RGB、机载 RGB、机载相对表面热像**（`960x540`） | 自由 3D 展示相机只供页面观察，严禁进入推理；热像为几何表面相对热代理，非标定真实温度 |
+| 导航与地图 | 动态候选导航（支持两目标 `survey` 与延迟重绑定）及图像像素选点导航 | 仍依赖预建导航栅格、模拟深度与已知相机外参，**不是**在线自主建图 / SLAM |
+| 异步与复核 | `LocalTaskRuntime` 限时任务句柄。默认 C 组在技能期间完成本地采样后才请求下一步，并在报告到达后核查当前公开证据 | 模型响应作为提议；处置与热像运行在仿真中 |
+| 本地感知 | 显式触发本机持久 YOLO11n-seg worker 对同步双路 RGB 推理，并支持人工质量/证据审核记录 | 当前 checkpoint 来自既有办公室数据，尚未批准训练集导出，**尚无**已训练高层策略 |
+
+---
+
+## 3. 收敛后的三阶段开发路线
+
+1. **阶段 1：统一工作台入口与冻结对照基线**
+   - 主应用默认直达火情研究工作台，旧版 `office_01` Mock 面板退居 `?view=legacy-platform`，历史阶段文档与一次性网格探测脚本分别收拢至 `docs/archive/` 与 `scripts/archive/`。
+   - 动态候选模式通过 `survey` 和 `suppressAndVerify` 执行有界调查、处置与复核，并用 `replayCandidates` 验证原子动作回放。
+   - 冻结开发集 D01–D12 的真实单路对照中，B/C 分别通过 **7/12、9/12**。排除处置无效的 D03 后，分别为 **7/11、9/11**。两组误报完成和资源误用均为 0。汇总脚本读取原始批次并核对策略哈希、调用时序和回放。 [完整成绩与复跑入口](docs/CURRENT_RESEARCH_STATUS.md)
+2. **阶段 2：分析调度、观测与处置决策的剩余瓶颈**
+   - 以冻结的开发集对照和原始调用记录为依据，区分报告截止、证据缺失与处置未生效。评测沿用 120 秒仿真上限与独立评分器。
+3. **阶段 3（后续推进）：人工审核数据与结构化高层小策略训练**
+   - 在工作台积累固定/机载 RGB 人工审核记录（审核字段与训练标签独立），按**独立火场过程/场景布局**划分数据（不随机拆分相邻帧），再训练吃结构化证据与历史账本的轻量高层策略（先影子模式对比，再受约束闭环执行）。
+
+---
+
+## 4. 仓库目录地图
+
+```text
+tools/fire-episode/        核心主线：工作台(demo-*)、异步任务运行时、模型网关、候选/视觉导航与本地感知
+outputs/                   运行时硬依赖与实验记录（gitignored）：
+                           - home_flat_model_v04/  当前公寓 GLB（主工作台硬依赖）
+                           - home_flat_model_v05/  电视烟火 Houdini 原始缓存
+                           - fire_episode_v1/      导航栅格与 61 帧体积数据（硬依赖）
+                           - fire_app_demo/        几何缓存、调用 trace 与真实运行日志
+                           - fire_episode_v2,v3/   冻结基线评测与离线审计数据
+src/ & server/             React 主壳（默认直达 fire-demo；?view=legacy-platform 进入旧版 GS/认证平台）
+src-tauri/ & native/       桌面端 Tauri 壳与独立 MuJoCo + Convex MPC 原生模块
+scripts/                   当前有效构建/校验/资产脚本（一次性 GS 探测脚本已归档至 scripts/archive/gs-mesh-probes/）
+docs/                      核心文档与最新研究状态（历史阶段文档已归档至 docs/archive/）
+research/                  后端求解器恢复与研究输入打包入口
+```

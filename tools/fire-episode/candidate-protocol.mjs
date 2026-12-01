@@ -1,7 +1,18 @@
 import {policyInput as fixedInput,validateAction as fixedValidate} from './protocol.mjs';
 export const PROTOCOL='fire-policy-candidates-v1';
+export const EXPERIMENT_GROUPS=['A','B','C'];
+export const ATOMIC_ACTIONS=['moveTo','suppress','wait','report'];
+export const PLAN_ACTIONS=['survey','suppressAndVerify'];
 const idPattern=/^t\d+-p-?\d+_-?\d+-s[01]:(tv|stove):(observe|work):\d+$/;
-export function validateAction(a,catalog){
+export function validateAction(a,catalog,group){
+ if(group==='A'&&!ATOMIC_ACTIONS.includes(a?.type))return 'action-unavailable-in-group';
+ if(a?.type==='suppressAndVerify'){
+  const keys=['type','target','duration','verifySeconds'];
+  if(Object.keys(a).length!==keys.length||keys.some(key=>!Object.hasOwn(a,key))||!['tv','stove'].includes(a.target))return 'invalid-suppression-plan';
+  if(!Number.isFinite(a.duration)||a.duration<1||a.duration>15)return 'invalid-suppression-duration';
+  if(!Number.isFinite(a.verifySeconds)||a.verifySeconds<4||a.verifySeconds>20)return 'invalid-verification-duration';
+  return null;
+ }
  if(a?.type==='survey'){
   if(Object.keys(a).length!==2||!Array.isArray(a.targets)||a.targets.length<1||a.targets.length>2||a.targets.some(t=>!['tv','stove'].includes(t))||new Set(a.targets).size!==a.targets.length)return 'invalid-survey-plan';
   return null;
@@ -21,14 +32,17 @@ export function rebindCandidateAction(action,observedCatalog,currentCatalog){
   .sort((a,b)=>a.pathLength-b.pathLength||(b.geometricVisibility??0)-(a.geometricVisibility??0))[0];
  return replacement?{action:{...action,viewpoint:replacement.id},rebound:true,from:observed.id,to:replacement.id}:null;
 }
-export function candidateInput(proprioception,packets,history,catalog,{includeCues=false,recentViews=[]}={}){
- const boundedHistory=history.slice(-20),safeHistory=boundedHistory.map(h=>({...h,action:h.action.type==='survey'?{type:'wait',duration:1}:h.action}));
+export function candidateInput(proprioception,packets,history,catalog,{includeCues=false,recentViews=[],group='B',verificationStatus,fixedRgbReference}={}){
+ const boundedHistory=history.slice(-20),safeHistory=boundedHistory.map(h=>({...h,action:PLAN_ACTIONS.includes(h.action.type)?{type:'wait',duration:1}:h.action}));
  const out=fixedInput(proprioception,packets,safeHistory,{includeCues});
  out.history.forEach((h,i)=>{h.action=structuredClone(boundedHistory[i].action);});
  out.protocol=PROTOCOL;out.proprioception.cameraTarget=proprioception.cameraTarget;
  out.map={targets:catalog.targets,normalObservationWindow:12,thermalScale:'relative 0..1; not Celsius',
   candidates:structuredClone(catalog),skills:{type:'geometry-work-envelope',minimumDistance:catalog.limits.workMin,maximumDistance:catalog.limits.workMax},
   cameraControl:'Arrival aims the two onboard cameras at the selected mapped target. Fixed camera remains fixed.'};
- out.recentViews=structuredClone(recentViews);
+ out.recentViews=structuredClone(group==='A'?[]:recentViews);
+ out.experimentGroup=group;
+ if(group!=='A'&&verificationStatus)out.verificationStatus=structuredClone(verificationStatus);
+ if(group==='C'&&fixedRgbReference)out.fixedRgbReference=structuredClone(fixedRgbReference);
  return out;
 }

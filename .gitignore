@@ -48,7 +48,10 @@ Thumbs.db
 
 # Local experiments, independent solver checkout and Python bytecode
 /tmp/
+/output/
+/outputs/
 /public/mesh-collision/*/collider.bin
+/public/mesh-collision/*/metadata.json
 /FieryGS/
 /.cache/research/
 __pycache__/
