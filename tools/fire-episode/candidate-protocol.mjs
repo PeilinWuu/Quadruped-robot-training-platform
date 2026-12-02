@@ -32,7 +32,7 @@ export function rebindCandidateAction(action,observedCatalog,currentCatalog){
   .sort((a,b)=>a.pathLength-b.pathLength||(b.geometricVisibility??0)-(a.geometricVisibility??0))[0];
  return replacement?{action:{...action,viewpoint:replacement.id},rebound:true,from:observed.id,to:replacement.id}:null;
 }
-export function candidateInput(proprioception,packets,history,catalog,{includeCues=false,recentViews=[],group='B',verificationStatus,fixedRgbReference}={}){
+export function candidateInput(proprioception,packets,history,catalog,{includeCues=false,recentViews=[],group='B',verificationStatus,fixedRgbReference,referenceScreenPresent}={}){
  const boundedHistory=history.slice(-20),safeHistory=boundedHistory.map(h=>({...h,action:PLAN_ACTIONS.includes(h.action.type)?{type:'wait',duration:1}:h.action}));
  const out=fixedInput(proprioception,packets,safeHistory,{includeCues});
  out.history.forEach((h,i)=>{h.action=structuredClone(boundedHistory[i].action);});
@@ -42,7 +42,11 @@ export function candidateInput(proprioception,packets,history,catalog,{includeCu
   cameraControl:'Arrival aims the two onboard cameras at the selected mapped target. Fixed camera remains fixed.'};
  out.recentViews=structuredClone(group==='A'?[]:recentViews);
  out.experimentGroup=group;
+ if(group!=='A')out.referenceScreenPresent=Boolean(referenceScreenPresent??fixedRgbReference?.screenPresent);
  if(group!=='A'&&verificationStatus)out.verificationStatus=structuredClone(verificationStatus);
- if(group==='C'&&fixedRgbReference)out.fixedRgbReference=structuredClone(fixedRgbReference);
+ if(group==='C'&&fixedRgbReference){
+  out.fixedRgbReference=structuredClone(fixedRgbReference);
+  out.fixedRgbReference.screenPresent=Boolean(fixedRgbReference.screenPresent);
+ }
  return out;
 }

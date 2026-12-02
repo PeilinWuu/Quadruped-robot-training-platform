@@ -1,0 +1,31 @@
+{
+  "schema": "fire-policy-model-v1",
+  "variant": "mlp_ledger",
+  "inputWidth": 71,
+  "actions": [
+    "survey:tv",
+    "survey:stove",
+    "moveTo:tv",
+    "moveTo:stove",
+    "suppressAndVerify:tv",
+    "suppressAndVerify:stove",
+    "wait:6",
+    "wait:12",
+    "report:normal",
+    "report:controlled",
+    "report:unresolved",
+    "survey:tv+stove"
+  ],
+  "temperature": 0.37299737334251404,
+  "hybridThreshold": 0.5006976127624512,
+  "hybridMarginThreshold": 0.0013952255249023438,
+  "hybridThresholdRule": "validation confidence >= threshold retained at least 90% accuracy on >=20 decisions; otherwise threshold 1",
+  "hybridMarginThresholdRule": "validation margin >= threshold retained at least 90% accuracy on >=20 decisions; otherwise threshold 1",
+  "device": "cuda",
+  "bestValLoss": 0.10301680490374565,
+  "valAccuracy": 0.9804878048780488,
+  "bestEpoch": 80,
+  "featureSchema": "public-fire-policy-features-v3",
+  "weightsSha256": "ef85b49930c1f94d8bb3bf1bea410316cfe2d89d3f14061243f79d762f386f6b",
+  "epochs": 80
+}

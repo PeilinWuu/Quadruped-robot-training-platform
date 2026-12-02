@@ -22,13 +22,17 @@ function summarizeThermal(packets,recentViews){
 const verificationReasons=new Set(['public-evidence-confirmed','current-sensors-unavailable','normal-window-incomplete',
  'current-rgb-anomaly','normal-burner-evidence-unavailable','target-surface-not-observable','current-surface-still-hot',
  'missing-spaced-observations','surface-warming']);
-function cleanVerificationStatus(raw,p,currentTick){
+function cleanVerificationStatus(raw,p,currentTick,{screenPresent,referenceScreenPresent}){
  const {suppressionCount,observationTick,spacedCoolOrNormalPairReady,reason,observationTicks}=raw;
  assert(Number.isInteger(suppressionCount)&&suppressionCount>=0&&suppressionCount<=p.tick&&observationTick===currentTick&&
   typeof spacedCoolOrNormalPairReady==='boolean'&&verificationReasons.has(reason)&&
+  raw.screenPresent===screenPresent&&raw.referenceScreenPresent===referenceScreenPresent&&
+  typeof raw.fixedRgbOcclusionAdjusted==='boolean'&&
+  (!raw.fixedRgbOcclusionAdjusted||referenceScreenPresent===true&&screenPresent===false&&spacedCoolOrNormalPairReady)&&
   spacedCoolOrNormalPairReady===(reason==='public-evidence-confirmed'),'invalid public verification status');
  const status={elapsedSimSeconds:p.simTime,normalWindowReached:p.tick>=240,observationTick,suppressionCount,
-  conclusion:suppressionCount?'controlled':'normal',spacedCoolOrNormalPairReady,reason};
+  conclusion:suppressionCount?'controlled':'normal',spacedCoolOrNormalPairReady,reason,
+  screenPresent,referenceScreenPresent,fixedRgbOcclusionAdjusted:raw.fixedRgbOcclusionAdjusted};
  if(spacedCoolOrNormalPairReady){
   assert(Array.isArray(observationTicks)&&observationTicks.length===2&&observationTicks.every(tick=>Number.isInteger(tick)&&tick>=0)&&
    observationTicks[1]===observationTick&&observationTick-observationTicks[0]>=40&&observationTick-observationTicks[0]<=200&&
@@ -69,28 +73,38 @@ export class CandidateGateway extends ModelGateway{
    assert(view&&Number.isInteger(view.tick)&&view.tick>previousTick&&view.tick<safe.proprioception.tick&&safe.proprioception.tick-view.tick<=1200,'invalid recent view time');previousTick=view.tick;
    assert(Array.isArray(view.packets)&&view.packets.length===3&&view.packets.every(p=>p.tick===view.tick),'invalid recent view packets');
    const checked=sanitizeInput({...raw,packets:view.packets,history:frozenHistory});
-   return {tick:view.tick,simTime:view.tick*.05,packets:checked.packets};
+   assert(view.screenPresent===undefined||view.screenPresent===null||typeof view.screenPresent==='boolean','invalid historical screen visibility');
+   return {tick:view.tick,simTime:view.tick*.05,screenPresent:view.screenPresent??null,packets:checked.packets};
   });
+  const referenceScreenPresent=group==='A'?undefined:raw.referenceScreenPresent;
+  assert(group==='A'||typeof referenceScreenPresent==='boolean','public initial screen visibility required');
+  const screenPresent=group==='A'?undefined:catalog.screenPresent;
   const verificationStatus=group!=='A'&&raw.verificationStatus!=null?
-   cleanVerificationStatus(raw.verificationStatus,safe.proprioception,safe.packets[0].tick):undefined;
+   cleanVerificationStatus(raw.verificationStatus,safe.proprioception,safe.packets[0].tick,{screenPresent,referenceScreenPresent}):undefined;
   const input=candidateInput({...safe.proprioception,cameraTarget:raw.proprioception.cameraTarget},safe.packets,safe.history,catalog,{recentViews,group,verificationStatus});
+  if(group!=='A')input.referenceScreenPresent=referenceScreenPresent;
   if(group==='C'){
    input.surfaceThermalPixels=summarizeThermal(safe.packets,recentViews);
    const reference=raw.fixedRgbReference;
    if(reference){
-    assert(reference.sensorId==='fixed-rgb'&&reference.valid===true&&reference.tick===0&&reference.simTime===0&&
+    assert(reference.sensorId==='fixed-rgb'&&reference.valid===true&&reference.tick===0&&reference.simTime===0&&typeof reference.screenPresent==='boolean'&&
      typeof reference.image==='string'&&reference.image.length<6*1024*1024&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(reference.image),
     'invalid initial fixed RGB packet');
+    assert(reference.screenPresent===referenceScreenPresent,'initial public screen metadata mismatch');
     // The reference is a local transport input and never becomes an extra provider attachment.
     const bytes=Buffer.from(reference.image.slice(22),'base64');
     assert(bytes.length>24&&bytes.readUInt32BE(16)===960&&bytes.readUInt32BE(20)===540,'invalid initial fixed RGB dimensions');
     const baseline=PNG.sync.read(bytes).data;
-    const summarize=([packet])=>{
+    let previousWarmChangePixels=null;
+    const summarize=([packet],capturedScreenPresent)=>{
      if(!packet.valid||JSON.stringify(packet.pose)!==JSON.stringify(reference.pose))return {tick:packet.tick,valid:false};
-     return {tick:packet.tick,valid:true,...fixedRgbChanges(pngPixels(packet),baseline)};
+     const changes=fixedRgbChanges(pngPixels(packet),baseline),warmChangeDelta=previousWarmChangePixels===null?null:Math.abs(changes.warmChangePixels-previousWarmChangePixels);
+     previousWarmChangePixels=changes.warmChangePixels;
+     return {tick:packet.tick,valid:true,screenPresent:capturedScreenPresent,...changes,warmChangeDelta,
+      intervalWarmChangePixels:null};
     };
-    input.fixedRgbChangePixels={referenceTick:0,referenceSha256:hash(bytes),
-     current:summarize(safe.packets),history:recentViews.map(v=>summarize(v.packets))};
+    input.fixedRgbChangePixels={referenceTick:0,referenceSha256:hash(bytes),referenceScreenPresent:reference.screenPresent,
+     current:summarize(safe.packets,screenPresent),history:recentViews.map(v=>summarize(v.packets,v.screenPresent))};
    }
   }
   return input;

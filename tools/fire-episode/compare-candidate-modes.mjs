@@ -1,4 +1,5 @@
-import {readFileSync, mkdirSync, writeFileSync, existsSync} from 'node:fs';
+import {readFileSync, mkdirSync, writeFileSync, existsSync, renameSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -7,38 +8,74 @@ import {parseArgs} from 'node:util';
 import {createServer} from 'vite';
 import {fireDemoPlugin} from './demo-plugin.mjs';
 import {requireCredential} from './probe-perception.mjs';
-import {DEVELOPMENT} from './suite.mjs';
+import {CASES,DEVELOPMENT} from './suite.mjs';
+import {checkpointDirectory,LocalPolicyWorker,POLICY_VARIANTS} from './local-policy.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const core=['D01','D02','D04','D09','D10','D11'];
 const {values:args}=parseArgs({options:{
  mode:{type:'string',default:'injected'},cases:{type:'string',default:core.join(',')},
  groups:{type:'string',default:'A,B'},delay:{type:'string',default:'15'},
- 'max-calls':{type:'string',default:'8'},jobs:{type:'string'},'previous-batch':{type:'string'},
- 'playwright-module':{type:'string'},channel:{type:'string',default:'msedge'},port:{type:'string',default:'4173'},
+ 'max-calls':{type:'string'},split:{type:'string',default:'development'},repeats:{type:'string',default:'1'},jobs:{type:'string'},'previous-batch':{type:'string'},
+ 'playwright-module':{type:'string'},'resume-dir':{type:'string'},channel:{type:'string',default:'msedge'},port:{type:'string',default:'4173'},
 }});
-const real=args.mode==='real';
-const caseIds=args.cases==='all'?DEVELOPMENT.map(c=>c.id):args.cases.split(',');
+const hybrid=args.mode==='hybrid',full=args.mode==='full',real=args.mode==='real'||hybrid||full;
+const local=args.mode==='local',policyMode=local||hybrid||full,repeats=Number(args.repeats),split=args.split;
+const casePool=split==='development'?DEVELOPMENT:split==='reserved'?CASES.filter(row=>row.split==='reserved'):[];
+const caseIds=args.cases==='all'?casePool.map(c=>c.id):args.cases.split(',');
 const groups=args.groups.split(',');
-const maxCalls=Number(args['max-calls']),delaySeconds=real?null:Number(args.delay),jobs=Number(args.jobs??(real?1:2)),port=Number(args.port);
+const localGroups=['L_reactive','L_mlp','L_gru','L_yolo'];
+const fullGroups=[...localGroups,...(split==='reserved'?['C']:[]),'H_hybrid'];
+const maxCalls=Number(args['max-calls']??(policyMode?36:8)),delaySeconds=real||local?null:Number(args.delay),jobs=Number(args.jobs??(real||local?1:2)),port=Number(args.port);
 const limit=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
-if(!['injected','real'].includes(args.mode)||caseIds.some(id=>!DEVELOPMENT.some(c=>c.id===id))||
- groups.some(group=>!['A','B','C'].includes(group))||new Set(groups).size!==groups.length||new Set(caseIds).size!==caseIds.length||
- !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||!real&&!limit(delaySeconds,1,60))throw Error('invalid comparison parameters');
+const validMode=['injected','real','local','hybrid','full'].includes(args.mode);
+const allowedGroups=local?localGroups:hybrid?['H_hybrid']:full?fullGroups:['A','B','C'];
+const expectedGroups=full?groups.length===fullGroups.length&&fullGroups.every(group=>groups.includes(group)):true;
+if(!validMode||!['development','reserved'].includes(split)||!casePool.length||caseIds.some(id=>!casePool.some(c=>c.id===id))||
+ groups.some(group=>!allowedGroups.includes(group))||!expectedGroups||
+ new Set(groups).size!==groups.length||new Set(caseIds).size!==caseIds.length||
+ split==='reserved'&&(args.mode!=='full'||args.cases!=='all'||jobs!==1||repeats!==1||maxCalls!==36||args['resume-dir'])||
+ split==='development'&&args.mode==='full'&&args.cases!=='all'||
+ !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||
+ !real&&!local&&!limit(delaySeconds,1,60)||!limit(repeats,1,3)||!policyMode&&repeats!==1)
+ throw Error('invalid comparison parameters');
+if(local&&jobs!==1)throw Error('Local GPU comparison requires --jobs 1 for comparable latency');
 if(real&&jobs!==1)throw Error('Real comparison requires --jobs 1 so model calls run serially');
 if(real)requireCredential();
-const runNames=caseIds.flatMap(id=>groups.map(group=>`${id}-${group}`));
-const directory=join(root,'outputs/fire_app_demo/comparisons',new Date().toISOString().replace(/[:.]/g,'-')+'-'+args.mode+'-'+randomUUID().slice(0,8));
+const git=(...values)=>execFileSync('git',values,{cwd:root,encoding:'utf8'}).trim();
+let freezeCommit=null;
+if(split==='reserved'){
+ freezeCommit=git('rev-parse','HEAD');
+ if(git('status','--porcelain')||git('log','-1','--format=%B').indexOf('Pre-Holdout Freeze')<0)
+  throw Error('reserved evaluation requires a clean Pre-Holdout Freeze commit');
+ const status=new LocalPolicyWorker({directory:checkpointDirectory});
+ if(process.env.FIRE_POLICY_DIR||process.env.FIRE_VISION_MODEL||POLICY_VARIANTS.some(variant=>!status.info(variant).available))
+  throw Error('reserved evaluation requires the frozen default checkpoints');
+}
+const runs=groups.flatMap(group=>caseIds.flatMap(id=>Array.from({length:repeats},(_,n)=>({group,name:`${id}-${group}${repeats>1?`-r${n+1}`:''}` }))));
+const runNames=policyMode?runs.map(run=>run.name):caseIds.flatMap(id=>groups.map(group=>`${id}-${group}`));
+const localRuns=policyMode?runs.filter(run=>localGroups.includes(run.group)).map(run=>run.name):[];
+const hybridRuns=runNames.filter(name=>name.endsWith('-H_hybrid'));
+const policyByRun=Object.fromEntries(runNames.map(name=>[name,name.endsWith('-H_hybrid')?'H_hybrid':localGroups.find(group=>name.includes('-'+group))??name.slice(name.lastIndexOf('-')+1)]));
+const maxCallsByRun=Object.fromEntries(runNames.map(name=>[name,hybridRuns.includes(name)?2:full&&name.endsWith('-C')?8:maxCalls]));
+const providerCallBudget=runNames.filter(name=>!localRuns.includes(name)).reduce((n,name)=>n+maxCallsByRun[name],0);
+const directory=args['resume-dir']?resolve(args['resume-dir']):join(root,'outputs/fire_app_demo/comparisons',new Date().toISOString().replace(/[:.]/g,'-')+'-'+args.mode+'-'+randomUUID().slice(0,8));
 mkdirSync(join(directory,'runs'),{recursive:true});
 const results=new Map();
 const read=path=>JSON.parse(readFileSync(path,'utf8'));
+if(args['resume-dir']){
+ const prior=read(join(directory,'comparison.json'));
+ if(prior.mode!==args.mode||prior.split!==split||prior.jobs!==jobs||prior.maxCallsPerEpisode!==maxCalls||prior.repeats!==repeats||JSON.stringify(prior.caseIds)!==JSON.stringify(caseIds)||
+  JSON.stringify(prior.groups)!==JSON.stringify(groups))throw Error('resume directory does not match comparison parameters');
+ for(const row of prior.rows??[])if(row.outcome)results.set(row.name,row);
+}
 const round=(n,d=2)=>Number(n.toFixed(d));
 const mean=values=>values.length?round(values.reduce((sum,v)=>sum+v,0)/values.length):null;
-const previousPath=real?resolve(args['previous-batch']??join(root,'outputs/fire_app_demo/comparisons/2026-12-01T08-43-19-467Z-real-92067cb9')):null;
+const previousPath=real&&!hybrid&&!full?resolve(args['previous-batch']??join(root,'outputs/fire_app_demo/comparisons/2026-12-01T08-43-19-467Z-real-92067cb9')):null;
 function callMetrics(trace){
  const attachments=trace.attachments??[trace.input,...(trace.input.recentViews??[])]
   .flatMap(group=>group.packets.filter(p=>p.valid).map(()=>({detail:'high'})));
- return {callId:trace.callId,images:attachments.length,highDetail:attachments.filter(a=>a.detail==='high').length,
+  return {callId:trace.callId,startedAt:trace.startedAt,latencyMs:trace.latencyMs,ok:trace.ok,model:trace.model,promptSha256:trace.promptSha256,configSha256:trace.configSha256,images:attachments.length,highDetail:attachments.filter(a=>a.detail==='high').length,
   lowDetail:attachments.filter(a=>a.detail==='low').length,seconds:trace.latencyMs/1000,inputTokens:trace.usage?.prompt_tokens??null};
 }
 function summarizeCalls(calls){
@@ -59,6 +96,8 @@ if(previousPath&&existsSync(join(previousPath,'comparison.json'))){
 function record(name){
  const log=read(join(directory,'runs',name,'episode.json'));
  const outcome=log.final.outcome,calls=log.modelRun.calls;
+ if(localGroups.includes(log.modelRun.experimentGroup)&&(log.modelRun.infrastructureFailure||log.modelRun.cloudCallCount||calls.some(c=>!c.local||c.callId||c.local.upgraded)))
+  throw Error(log.modelRun.infrastructureFailure?calls.find(c=>c.error)?.error??'local inference failed':'unexpected non-local decision');
  const reasons=calls.flatMap(c=>[c.discardReason,c.error?'model-call-error':null].filter(Boolean));
  reasons.push(...log.policySteps.filter(s=>s.result?.ok===false&&!s.result.reason.startsWith('report-')).map(s=>s.result.reason));
  if(log.modelRun.stopReason)reasons.push(log.modelRun.stopReason);
@@ -81,10 +120,11 @@ function record(name){
   metrics:{modelCalls:traces.length,proposals:calls.length,tokens:calls.filter(c=>Number.isFinite(c.usage?.total_tokens)).reduce((n,c)=>n+c.usage.total_tokens,0),
    callsWithReportedTokens:calls.filter(c=>Number.isFinite(c.usage?.total_tokens)).length,
    wallWaitSeconds:round(calls.reduce((n,c)=>n+(c.wallMs??0),0)/1000),
-   injectedSeconds:real?0:calls.length*delaySeconds,
+   injectedSeconds:real||local?0:calls.length*delaySeconds,
+   localInferenceMs:calls.reduce((n,c)=>n+(c.local?.inferenceMs??0),0),yoloInferenceMs:calls.reduce((n,c)=>n+(c.local?.yoloInferenceMs??0),0),
    prefetches:calls.filter(c=>c.requestDuringLocalTask).length},
-  replay:log.replayComparison,reportReviews:calls.filter(c=>c.reportReview).map(c=>({captureTick:c.captureTick,responseTick:c.responseTick,...c.reportReview})),
-  promptSha256:log.modelRun.promptSha256??null,configSha256:log.modelRun.configSha256??null,traces,failureReasons:reasons};
+  replay:log.replayComparison,browserReplayExact:log.validation.pass,reportReviews:calls.filter(c=>c.reportReview).map(c=>({captureTick:c.captureTick,responseTick:c.responseTick,...c.reportReview})),
+  weightsSha256:log.modelRun.weightsSha256??null,promptSha256:log.modelRun.promptSha256??null,configSha256:log.modelRun.configSha256??null,traces,failureReasons:reasons};
 }
 function summarize(){
  const rows=runNames.map(name=>({name,...results.get(name)}));
@@ -113,11 +153,16 @@ function summarize(){
    return {label,all:summarizeCalls(measured),nineImages:{...summarizeCalls(nine),
     meanLowDetail:mean(nine.map(c=>c.lowDetail))}};
   }):[];
- const report={mode:args.mode,delaySeconds,caseIds,groups,jobs,renderer,maxCallsPerEpisode:maxCalls,providerCallBudget:real?runNames.length*maxCalls:0,
+ const spans=rows.flatMap(row=>row.callMetrics??[]).map(call=>({id:call.callId,start:Date.parse(call.startedAt),ms:call.latencyMs}));
+ const serialCallAudit=jobs===1&&spans.every(call=>Number.isFinite(call.start)&&Number.isFinite(call.ms))&&
+  new Set(spans.map(call=>call.id)).size===spans.length&&spans.sort((a,b)=>a.start-b.start).every((call,i)=>!i||spans[i-1].start+spans[i-1].ms<=call.start);
+ const report={mode:args.mode,split,freezeCommit,delaySeconds,caseIds,groups,jobs,repeats,renderer,maxCallsPerEpisode:maxCalls,providerCallBudget:real?providerCallBudget:0,
+  serialCallAudit,
   complete,noFalseClearance,totals,rows,
   ...(previous?{previousBatch:{path:previous.path,jobs:previous.jobs,
    atomicBaseline:previous.rows.filter(row=>row.group==='A').map(({callMetrics,...row})=>row)}}:{}),callCohorts:cohorts};
- writeFileSync(join(directory,'comparison.json'),JSON.stringify(report,null,2));
+ writeFileSync(join(directory,'comparison.json.partial'),JSON.stringify(report,null,2));
+ renameSync(join(directory,'comparison.json.partial'),join(directory,'comparison.json'));
  const percent=n=>n==null?'—':(100*n).toFixed(1)+'%';
  const table=[
   '| 组别 | 完成 | 通过率 | 抑制率 | 处置复核率 | 正常复核率 | 误报完成 | 误用资源 | 平均模型调用 | 平均提议 | 已报告 tokens | 墙钟等待 s | 平均单次墙钟 s | 注入延迟 s | 预取 | 超时 |',
@@ -179,7 +224,7 @@ async function launchRenderer(chromium){
 }
 const server=await createServer({root,configFile:false,logLevel:'error',cacheDir:join(root,'node_modules/.vite-fire-comparison'),
  optimizeDeps:{entries:['tools/fire-episode/demo.html']},
- server:{host:'127.0.0.1',port,strictPort:true},plugins:[fireDemoPlugin({comparison:{runs:runNames,directory,maxCalls,real,port}})]});
+ server:{host:'127.0.0.1',port,strictPort:true},plugins:[fireDemoPlugin({offline:local,comparison:{runs:runNames,directory,maxCalls,real,local,hybrid,full,localRuns,hybridRuns,policyByRun,maxCallsByRun,split,port}})]});
 const pageUrl=`http://127.0.0.1:${port}/tools/fire-episode/demo.html?comparison=1`;
 let browser;
 try{
@@ -212,8 +257,12 @@ try{
    console.log('comparison renderer ready');
    while(next<runNames.length){
     const run=runNames[next++];
+    if(results.has(run))continue;
+    const item=policyMode?runs.find(value=>value.name===run):null;
+    const policy=localGroups.includes(item?.group)?item.group:item?.group==='H_hybrid'?'H_hybrid':'cloud';
+    const caseId=run.slice(0,run.indexOf('-'));
     try{
-     await page.evaluate(options=>window.episodeDiagnostics.runComparison(options),{run,maxCalls,delaySeconds});
+     await page.evaluate(options=>window.episodeDiagnostics.runComparison(options),{run,caseId,split,maxCalls,delaySeconds,policyMode:policy,stepLocalTasks:policy!=='cloud'});
      const row=record(run);results.set(run,row);
      console.log(run,row.outcome.conclusion,'success='+row.outcome.success,'proposals='+row.metrics.proposals,'replayDiff='+row.replay.maxAbsoluteDifference);
     }catch(error){
@@ -228,7 +277,10 @@ try{
  }
  await Promise.all(Array.from({length:Math.min(jobs,runNames.length)},worker));
  const final=summarize();
- if(!final.complete||!final.noFalseClearance)process.exitCode=1;
+ // Chromium is the authoritative exact replay. Node independently replays the
+ // same commands, but Math.exp can differ in its last bit across V8 builds.
+ if(!final.complete||!final.noFalseClearance||jobs===1&&!final.serialCallAudit||final.rows.some(row=>
+  !row.browserReplayExact||row.replay?.maxAbsoluteDifference>1e-12||row.group==='H_hybrid'&&row.metrics?.modelCalls>2))process.exitCode=1;
 }finally{
  await browser?.close();
  await server.close();

@@ -1,0 +1,41 @@
+{
+  "schema": "fire-policy-public-dataset-v3",
+  "episodeCounts": {
+    "train": 170,
+    "val": 49
+  },
+  "rawEpisodeCounts": {
+    "train": 200,
+    "val": 52
+  },
+  "decisions": {
+    "train": 800,
+    "val": 205
+  },
+  "classes": {
+    "train": {
+      "unresolved": 15,
+      "normal": 89,
+      "controlled": 66
+    },
+    "val": {
+      "controlled": 15,
+      "normal": 29,
+      "unresolved": 5
+    }
+  },
+  "rejected": {
+    "misapplied-resource": 16,
+    "timeout": 16,
+    "unresolved": 1
+  },
+  "perturbRate": 0.275,
+  "forbiddenCaseOverlap": 0,
+  "episodeSplitOverlap": 0,
+  "replayMaxError": 0,
+  "crossRuntimeReplayMaxError": 6.245004513516506e-17,
+  "sourcePlanSha256": "eb1711d2ccf3300fa0287494fbd451a54770af47057c1ecac87ae7b92d4666d7",
+  "sourceArchivesSha256": "803fa2097a5db5478744c4fe3f8496abde903af92eda5785aeba3f2814b9b575",
+  "trainSha256": "5f81e4bfca44df41f8e97377f79afd3090a9bfb663606a3ac74e337deea1177e",
+  "valSha256": "00c8c8043b7982bd7c5d4dee963e13c62b8f7be1e5a2d49b21ee3528d09e6fbb"
+}

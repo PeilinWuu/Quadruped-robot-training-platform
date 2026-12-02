@@ -92,19 +92,37 @@ function suppressionReceipts(history){
   (h.result?.used>0||h.result?.steps?.some(s=>s.action.type==='suppress'&&s.result?.used>0)));
 }
 
-export function candidateVerificationStatus({tick,frames,history,initialTarget}){
+export function candidateVerificationStatus({tick,frames,history,initialTarget,referenceScreenPresent=frames.find(f=>f.tick===0)?.screenPresent}){
  const suppressionCount=suppressionReceipts(history).length;
  const conclusion=suppressionCount?'controlled':'normal';
  const latest=frames.at(-1);
- const review=reviewCandidateReport({conclusion,captureTick:latest?.tick??tick,frames,history,initialTarget});
+ const review=reviewCandidateReport({conclusion,captureTick:latest?.tick??tick,frames,history,initialTarget,referenceScreenPresent});
  return {elapsedSimSeconds:tick*.05,normalWindowReached:tick>=240,observationTick:latest?.tick??null,suppressionCount,
+  screenPresent:latest?.screenPresent??null,referenceScreenPresent:referenceScreenPresent??null,
+  fixedRgbOcclusionAdjusted:review.fixedRgbOcclusionAdjusted===true,
   conclusion,spacedCoolOrNormalPairReady:review.ok,reason:review.reason.replace(/^report-/,''),
   ...(review.ok?{observationTicks:review.observationTicks}:{})};
 }
 
 // Frames are timestamped observations, with geometry from the public candidate catalog.
 // Only the independent simulator scorer evaluates the hidden fire outcome.
-export function reviewCandidateReport({conclusion,captureTick,frames,history,initialTarget,conflictingAction=false}){
+export function fixedRgbOcclusionAdjusted(frame,frames,target,initialTarget,referenceScreenPresent){
+ const threshold=target==='stove'?150:550;
+ if(initialTarget!==target||!(frame?.rgb?.warmChangePixels>threshold)||referenceScreenPresent!==true||frame.screenPresent!==false)return false;
+ const coldSamePose=f=>f.valid&&f.screenPresent===false&&f.referenceScreenPresent===true&&f.target===target&&
+  f.visibility>=.222&&f.thermal?.hotPixels===0&&Array.isArray(f.robot)&&f.robot.length===2&&
+  f.robot.every((value,index)=>Math.abs(value-frame.robot?.[index])<1e-5);
+ if(!coldSamePose(frame))return false;
+ const neighbors=frames.filter(other=>other!==frame&&coldSamePose(other)&&Math.abs(frame.tick-other.tick)>=40&&
+  Math.abs(frame.tick-other.tick)<=200);
+ const changeCount=(f,other)=>f.rgb?.warmChangeDelta??Math.abs((f.rgb?.warmChangePixels??0)-(other.rgb?.warmChangePixels??0));
+ return neighbors.some(other=>Math.abs((frame.rgb?.warmChangePixels??0)-(other.rgb?.warmChangePixels??0))<=100&&
+  changeCount(frame,other)<=100&&changeCount(other,frame)<=100&&
+  (frame.rgb?.intervalWarmChangePixels??changeCount(frame,other))<=150&&
+  (other.rgb?.intervalWarmChangePixels??changeCount(other,frame))<=150);
+}
+
+export function reviewCandidateReport({conclusion,captureTick,frames,history,initialTarget,referenceScreenPresent=frames.find(f=>f.tick===0)?.screenPresent,conflictingAction=false}){
  if(conclusion==='unresolved')return {ok:true,reason:'unresolved-report'};
  if(conflictingAction)return {ok:false,reason:'report-conflicting-action-since-capture'};
  const latest=frames.at(-1);
@@ -116,13 +134,20 @@ export function reviewCandidateReport({conclusion,captureTick,frames,history,ini
  const target=lastSuppression?.action.target??initialTarget;
  const earliest=lastSuppression?.result.steps?.find(s=>s.action.type==='suppress')?.finishedTick??lastSuppression?.finishedTick??0;
  const thermalRequired=conclusion==='controlled'||target==='tv';
+ let occlusionAdjusted=false;
  const judge=frame=>{
   if(!frame.valid)return 'report-sensors-unavailable';
+  if(thermalRequired){
+   if(frame.target!==target||frame.visibility<.222)return 'report-target-surface-not-observable';
+   if(!frame.thermal)return 'report-sensors-unavailable';
+   if(frame.thermal.hotPixels>0)return 'report-current-surface-still-hot';
+  }
   // Fixed RGB is informative for the mapped room it actually covers.
-  if(initialTarget===target&&frame.rgb.warmChangePixels>(target==='stove'?150:550))return 'report-current-rgb-anomaly';
+  if(initialTarget===target&&frame.rgb.warmChangePixels>(target==='stove'?150:550)){
+   if(fixedRgbOcclusionAdjusted(frame,frames,target,initialTarget,referenceScreenPresent))occlusionAdjusted=true;
+   else return 'report-current-rgb-anomaly';
+  }
   if(!thermalRequired)return frame.rgb.blueChangePixels>70?null:'report-normal-burner-evidence-unavailable';
-  if(frame.target!==target||frame.visibility<.222)return 'report-target-surface-not-observable';
-  if(frame.thermal.hotPixels>0)return 'report-current-surface-still-hot';
   return null;
  };
  const problem=judge(latest);
@@ -133,7 +158,8 @@ export function reviewCandidateReport({conclusion,captureTick,frames,history,ini
   return {ok:false,reason:'report-missing-spaced-observations',
    canRefresh:frames.some(f=>f.tick>=earliest&&f.tick<=captureTick&&samePose(f)&&!judge(f))};
  if(thermalRequired&&latest.thermal.peakRelative-prior.thermal.peakRelative>.035)return {ok:false,reason:'report-surface-warming'};
- return {ok:true,reason:'report-public-evidence-confirmed',observationTicks:[prior.tick,latest.tick]};
+ return {ok:true,reason:'report-public-evidence-confirmed',observationTicks:[prior.tick,latest.tick],
+  ...(occlusionAdjusted?{fixedRgbOcclusionAdjusted:true}:{})};
 }
 
 export async function confirmCandidateReport({observe,review,wait,canContinue=()=>true}){

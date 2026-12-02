@@ -80,6 +80,14 @@ test('local perception endpoint exposes actual runtime availability and validate
  assert.equal(calls,1);
 });
 
+test('local policy endpoints expose variants, accept bounded numeric public sequences, and reject malformed inputs',async()=>{
+ let calls=0;const localPolicy={info:variant=>({available:true,variant}),infer:async(variant,sequence)=>{calls++;assert.equal(variant,'gru_pixel');assert.deepEqual(sequence,[[0,1]]);return {variant,probabilities:Array(11).fill(1/11),inferenceMs:2,device:'cpu'};},close(){}};
+ const middleware=demoMiddleware({gateway:{},localPolicy});const info=await request(middleware,'/fire-demo-api/local-policy-info');assert.equal(info.status,200);assert.equal(JSON.parse(info.body).variants.length,4);
+ const result=await request(middleware,'/fire-demo-api/local-policy-decide',{variant:'gru_pixel',sequence:[[0,1]]});assert.equal(result.status,200);assert.equal(JSON.parse(result.body).variant,'gru_pixel');
+ for(const body of [{variant:'unknown',sequence:[[0]]},{variant:'gru_pixel',sequence:[[Infinity]]},{variant:'gru_pixel',sequence:[]}])assert.equal((await request(middleware,'/fire-demo-api/local-policy-decide',body)).status,400);
+ assert.equal(calls,1);
+});
+
 test('comparison save archives a hierarchical run with exact replay and hashed runtime sources',async()=>{
  const directory=fs.mkdtempSync(join(tmpdir(),'fire-comparison-'));
  fs.mkdirSync(join(directory,'runs'));
@@ -103,7 +111,7 @@ test('comparison save archives a hierarchical run with exact replay and hashed r
  const middleware=demoMiddleware({comparison:{runs:['D01-B'],directory,maxCalls:8,real:false}});
  const disabled=await request(middleware,'/fire-demo-api/model-decide?run=D01-B',{protocol:'fire-policy-candidates-v1',experimentGroup:'B'});
  assert.match(disabled.body,/calls disabled/);
- assert.equal((await request(middleware,'/fire-demo-api/save-run?run=D01-B',log)).status,200);
+ const savedResponse=await request(middleware,'/fire-demo-api/save-run?run=D01-B',log);assert.equal(savedResponse.status,200,savedResponse.body);
  const run=join(directory,'runs','D01-B'),saved=JSON.parse(fs.readFileSync(join(run,'episode.json'),'utf8'));
  assert.equal(saved.replayComparison.maxAbsoluteDifference,0);
  for(const name of ['candidate-executor.mjs','survey-executor.mjs','candidate-atomic-prompt.txt','candidate-prompt.txt']){

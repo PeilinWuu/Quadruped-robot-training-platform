@@ -12,10 +12,13 @@ import {DemoOrbit,attachOrbit} from './demo-orbit.mjs';
 import {RulePolicy} from './policy-v2.mjs';
 import {policyInput} from './protocol.mjs';
 import {makePerceptionRecord} from './perception-adapter.mjs';
-import {DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
+import {CASES,DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
 import {createStoveAnomaly} from './stove-anomaly.mjs';
 import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
+import {FEATURE_NAMES,actionIndex,extractPublicFeatures,extractReactiveFeatures,extractYoloFeatures,legalMask,maskAndDecodeAction,removeTemporalFeatures} from './policy-training/features.mjs';
+import {demonstrate} from './policy-training/public-demonstrator.mjs';
+import {selectLegalPrediction,choosePolicyReply,LOCAL_MODES} from './local-policy-protocol.mjs';
 import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,thermalPixels,fixedRgbChanges,candidateVerificationStatus} from './candidate-executor.mjs';
 import {createVolume} from './volume.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
@@ -38,15 +41,15 @@ const spectatorCamera=new pc.Entity('Presentation-only orbit camera');spectatorC
 for(const [pos,intensity] of [[[5,4,-2],1.6],[[8,4,-7],1.2]]){const light=new pc.Entity('Room fill');light.addComponent('light',{type:'directional',intensity,castShadows:false});light.setPosition(...pos);light.lookAt(4,0,-4);app.root.addChild(light);}
 const scratch=document.createElement('canvas');scratch.width=960;scratch.height=540;const ctx=scratch.getContext('2d',{willReadFrequently:true});
 let candidateGeometry,candidateCatalog=null,candidateMarkers=[],selectedCandidate=null;
-let candidateGroup=$('candidate-group').value,comparison=null,publicFrames=[],fixedBaseline=null,fixedRgbReference=null,initialTarget=null,conflictVersion=0;
+let candidateGroup=$('candidate-group').value,comparison=null,publicFrames=[],fixedBaseline=null,previousFixedRgb=null,fixedRgbReference=null,referenceScreenPresent=null,initialTarget=null,conflictVersion=0;
 let depthGeometry,visualSelection=null,visualSelectionPackets=[],visualCanvasRevision=0;
 const isVisual=()=>episode instanceof VisualEpisode;
 const candidateRoot=new pc.Entity('Display-only candidates');app.root.addChild(candidateRoot);
 let episode,nav,volume,rig,room,loaded=false,advancing=false,capturing=false,busy=false,view='spectator',displayPass='rgb',policy=null,lastPackets=[],surveyViews=[],lastSaved=null;
 let materialRows=[],baselines=new Map(),runtimeErrors=[],policySteps=[],actionHistory=[],batchResults=[],cancelBatch=false;
-let localPerceptionAvailable=false,localPerceptionRuns=[];
+let localPerceptionAvailable=false,localPolicyInfo=null,localPerceptionRuns=[];
 let localReviewPackets=new Map();
-let policyKind='manual',modelRun=null,taskRuntime=null,cancelRequested=false;
+let policyKind='manual',modelRun=null,taskRuntime=null,cancelRequested=false,localFeatureSequence=[];
 let modelActive=false,pauseRequested=false,stopRequested=false,stepPermit=false,wakeModel=null,operatorWaiting=false;
 let modelRequestInFlight=false,modelRequestCaptureTick=null,modelRequestStartedAt=0;
 const liveViews=['spectator','fixed','spectator','robot','spectator','thermal'],liveContexts=Object.fromEntries([...new Set(liveViews)].map(v=>[v,$('live-'+v).getContext('2d')]));
@@ -90,7 +93,7 @@ function sync(){
  $('time').textContent=`t = ${s.simTime.toFixed(2)} s · tick ${s.tick}`;$('resource').textContent=`资源 ${s.resources.toFixed(1)}`;$('pose').textContent=`(${s.robot.map(v=>v.toFixed(2)).join(', ')}) m`;$('phase').textContent=s.done?s.outcome.conclusion:s.pending?.type??'等待观察';
 }
 app.on('update',dt=>{
- if(comparison?.delaySeconds==null&&advancing&&!scenePaused&&!capturing&&episode&&!episode.done)episode.advance(dt*Number($('speed').value),{stopAtActionEnd:!modelRequestInFlight});
+ if(!collecting&&comparison?.delaySeconds==null&&advancing&&!scenePaused&&!capturing&&episode&&!episode.done)episode.advance(dt*Number($('speed').value),{stopAtActionEnd:!modelRequestInFlight});
  sync();
  if(modelRequestInFlight&&episode){
   const wall=((performance.now()-modelRequestStartedAt)/1000).toFixed(1),sim=Math.max(0,(episode.tick-modelRequestCaptureTick)*.05).toFixed(2);
@@ -137,8 +140,12 @@ async function observe(){
    packets.push(packet);
    if(candidateSignals&&sensorId==='fixed-rgb'){
     fixedBaseline??=new Uint8ClampedArray(data);
-    if(candidateGroup==='C'&&tick===0)fixedRgbReference??=packet;
-    rgb=fixedRgbChanges(data,fixedBaseline);
+    if(tick===0&&referenceScreenPresent===null)referenceScreenPresent=candidateCatalog.screenPresent;
+    if(candidateGroup==='C'&&tick===0)fixedRgbReference??={...packet,screenPresent:referenceScreenPresent};
+    const baselineChanges=fixedRgbChanges(data,fixedBaseline),interval=previousFixedRgb?fixedRgbChanges(data,previousFixedRgb):null;
+    rgb={...baselineChanges,warmChangeDelta:publicFrames.length?Math.abs(baselineChanges.warmChangePixels-(publicFrames.at(-1).rgb?.warmChangePixels??baselineChanges.warmChangePixels)):0,
+     intervalWarmChangePixels:interval?.warmChangePixels??null,intervalBlueChangePixels:interval?.blueChangePixels??null};
+    previousFixedRgb=new Uint8ClampedArray(data);
    }
    if(candidateSignals&&sensorId==='robot-thermal')thermalSignal=thermalPixels(data);
   }
@@ -147,6 +154,7 @@ async function observe(){
    const p=episode.proprioception(),target=p.cameraTarget;
    initialTarget??=target;
    const snapshot={tick,valid:packets.every(packet=>packet.valid),robot:p.robot,target,
+    screenPresent:candidateCatalog.screenPresent,referenceScreenPresent,
     visibility:candidateCatalog.targets.find(row=>row.id===target).currentGeometricVisibility,rgb,thermal:thermalSignal};
    if(publicFrames.at(-1)?.tick===tick)publicFrames.pop();
    publicFrames.push(snapshot);
@@ -207,9 +215,118 @@ function currentPolicyInput(options={}){
  if(!(episode instanceof CandidateEpisode))return policyInput(p,lastPackets,actionHistory,options);
  if(candidateCatalog?.generatedAtTick!==episode.tick)refreshCandidates();
  const observationTick=lastPackets[0]?.tick;
- return candidateInput(p,lastPackets,actionHistory,episode.candidates(),{...options,group:candidateGroup,fixedRgbReference,
-  verificationStatus:candidateGroup==='A'?null:candidateVerificationStatus({tick:p.tick,frames:publicFrames,history:actionHistory,initialTarget}),
-  recentViews:surveyViews.filter(v=>v.tick<observationTick&&observationTick-v.tick<=1200).slice(-2)});
+ return candidateInput(p,lastPackets,actionHistory,episode.candidates(),{...options,group:candidateGroup,fixedRgbReference,referenceScreenPresent,
+  verificationStatus:candidateGroup==='A'?null:candidateVerificationStatus({tick:p.tick,frames:publicFrames,history:actionHistory,initialTarget,referenceScreenPresent}),
+  recentViews:surveyViews.filter(v=>v.tick<observationTick&&observationTick-v.tick<=1200).slice(-2).map(v=>({...v,
+   screenPresent:publicFrames.find(frame=>frame.tick===v.tick)?.screenPresent??null}))});
+}
+function currentLocalInput(){
+ const input=currentPolicyInput({includeCues:true});
+ input.history=actionHistory.slice(-20).map(({tick,action,result})=>({tick,action:structuredClone(action),result:structuredClone(result)}));
+ input.publicFrames=publicFrames.slice(-3);
+ input.referenceScreenPresent=referenceScreenPresent;
+ input.fixedRgbTarget=initialTarget;
+ input.fixedRgbChangePixels={referenceTick:0,current:input.publicFrames.at(-1)?.rgb??null,
+  history:input.publicFrames.slice(0,-1).map(frame=>({tick:frame.tick,valid:frame.valid,
+   warmChangePixels:frame.rgb?.warmChangePixels??0,blueChangePixels:frame.rgb?.blueChangePixels??0,
+   warmChangeDelta:frame.rgb?.warmChangeDelta??null,intervalWarmChangePixels:frame.rgb?.intervalWarmChangePixels??null}))};
+ input.canWork=Object.fromEntries(['tv','stove'].map(target=>[target,episode.canSuppress(target).ok]));
+ return input;
+}
+async function inferPublicVision(packets){
+ const rgb=packets.filter(p=>['fixed-rgb','robot-rgb'].includes(p.sensorId)&&p.valid&&p.image);
+ if(rgb.length!==2||rgb[0].tick!==rgb[1].tick)throw Error('local YOLO requires two synchronized RGB samples');
+ const records=[];
+ for(const p of rgb){
+  const response=await fetch('/fire-demo-api/local-perception',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+   episodeId:p.episodeId,observationId:p.episodeId+':'+p.tick,captureTick:p.tick,simTime:p.simTime,sensorId:p.sensorId,image:p.image})});
+  if(!response.ok)throw Error('local YOLO returned HTTP '+response.status);
+  records.push(await response.json());
+ }
+ return records;
+}
+let collecting=false;
+const FEATURE_WIDTH=FEATURE_NAMES.length;
+const activePolicyMode=()=>comparison?.policyMode??comparison?.localMode??(comparison?'cloud':$('policy-mode').value);
+
+async function collectTrainingEpisode(spec){
+ if(!(episode instanceof CandidateEpisode)||isVisual())throw Error('collector requires dynamic candidates');
+ candidateGroup='C';episode=new CandidateEpisode(nav,candidateGeometry,spec.config,spec.seed,spec.episodeId);
+ actionHistory=[];policySteps=[];publicFrames=[];lastPackets=[];fixedBaseline=null;previousFixedRgb=null;fixedRgbReference=null;referenceScreenPresent=null;initialTarget=null;
+ surveyViews=[];baselines.clear();taskRuntime=null;modelRun=null;policy=null;cancelRequested=false;stopRequested=false;
+ const decisions=[];
+ await observe();
+ for(let n=0;n<48&&!episode.done;n++){
+  const input=currentLocalInput(),captureTick=input.proprioception.tick;
+  const packets=lastPackets,frame=input.publicFrames.at(-1);
+  const features=extractPublicFeatures(input,{previous:{vector:decisions.at(-1)?.features}});
+  const yolo=await inferPublicVision(packets);
+  const demonstrated=demonstrate(input,initialTarget,decisions);
+  const perturb=n===0&&spec.perturb===true;
+  const proposed=perturb?{type:'wait',duration:6}:demonstrated;
+  if(spec.config.decisionLatency)episode.elapse(spec.config.decisionLatency);
+  if(episode.done)break;
+  let action=proposed,review=null;
+  if(action.type==='moveTo')action=rebindCandidateAction(action,input.map.candidates,episode.candidates())?.action??{type:'wait',duration:6};
+  if(action.type==='report'&&action.conclusion!=='unresolved'){
+   review=await checkCandidateReport(action,{captureTick,capturedConflictVersion:conflictVersion});
+   if(!review.ok)action={type:'wait',duration:6};
+  }
+  // Recovery rows after the injected opening action remain eligible for training.
+  const label=actionIndex(proposed,input);
+  if(label==null)throw Error('demonstration action outside the public action table');
+  if(!episode.done){
+   const tool=await callLocalExecutor(action);
+   actionHistory.push({tick:captureTick,action,result:tool.result,finishedTick:tool.finishedTick});
+   decisions.push({step:n,captureTick,features,frame:structuredClone(frame),legal:legalMask(input),actionIndex:label,perturb,proposed,action,review,
+    receipt:tool.result,frame,input:{proprioception:input.proprioception,map:input.map,verificationStatus:input.verificationStatus,history:input.history,publicFrames:input.publicFrames,canWork:input.canWork},
+    perception:yolo,yoloFeatures:extractYoloFeatures(yolo)});
+  }
+  if(!episode.done&&lastPackets[0]?.tick!==episode.tick)await observe();
+ }
+ while(!episode.done)episode.step();
+ sync();
+ const log=episode.export();
+ const restored=replayCandidates(log,nav,candidateGeometry);
+ if(JSON.stringify(restored.state())!==JSON.stringify(episode.state()))throw Error('training episode replay mismatch');
+ const {candidateGeometry:geometry,...trace}=log;
+ trace.candidateGeometrySha256=geometry.sourceSha256;
+ trace.observations=trace.observations.map(({image,...packet})=>packet);
+ return {episodeId:spec.episodeId,split:spec.split,seed:spec.seed,config:log.config,complete:true,perturb:spec.perturb===true,
+  decisions,replayError:0,trace};
+}
+let trainingCollectionPromise=null;
+async function startTrainingCollection(plan,{batchId,limit=Infinity,start=0}={}){
+ if(trainingCollectionPromise)throw Error('training collection already running');
+ if(!Array.isArray(plan?.episodes)||!plan.episodes.length||!/^[a-z0-9][a-z0-9-]{0,59}$/.test(batchId??''))throw Error('invalid independent episode plan or batch ID');
+ const suffix='?batch='+encodeURIComponent(batchId);
+ const progress=value=>{document.documentElement.dataset.trainingProgress=JSON.stringify(value);};
+ trainingCollectionPromise=(async()=>{
+  busy=true;collecting=true;controls(true);
+  const saved=await fetch('/fire-demo-api/policy-training-status'+suffix).then(r=>r.json()),existing=new Set(saved.episodeIds??[]);
+  const selected=plan.episodes.slice(start,start+limit);
+  let completed=0,safetyPassing=0;
+  for(const spec of selected){
+   if(existing.has(spec.episodeId)){completed++;continue;}
+   const row=await collectTrainingEpisode(spec);
+   if(row.trace.final.outcome.success)safetyPassing++;
+   let error;
+   for(let attempt=0;attempt<4;attempt++){
+    try{
+     const response=await fetch('/fire-demo-api/policy-training-save'+suffix,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(row)});
+     if(!response.ok)throw Error(await response.text());
+     error=null;
+     break;
+    }catch(e){error=e;await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));}
+   }
+   if(error)throw error;
+   progress({completed:++completed,total:selected.length,safetyPassing,lastEpisode:row.episodeId,lastOutcome:row.trace.final.outcome.conclusion,replayError:0});
+  }
+  progress({completed,total:selected.length,safetyPassing,done:true});
+ })().catch(error=>{
+  progress({error:error.message});console.error(error);
+ }).finally(()=>{trainingCollectionPromise=null;busy=false;collecting=false;controls(!loaded);});
+ return {started:true,batchId,total:Math.min(plan.episodes.length-start,limit)};
 }
 function refreshCandidates(){
  $('visual-panel').hidden=!isVisual()||!visualSelection;document.querySelector('.candidate-panel').hidden=isVisual();
@@ -268,7 +385,7 @@ async function act(action,{onProgress=null,progressTicks=20}={}){
  if(result.ok&&['moveTo','suppress'].includes(action.type))conflictVersion++;
  if(action.type==='visualMove'){$('visual-output').textContent=JSON.stringify({proposal:action,execution:episode.lastGrounding!==previousGrounding?episode.lastGrounding:result},null,2);renderCandidates();}
  if(action.type==='moveTo'&&result.ok){selectedCandidate=action.viewpoint;renderCandidates();}renderLog();if(!result.ok)return result;const startedTick=episode.tick;let lastProgressTick=startedTick;advancing=true;
- try{while(episode.pending&&!episode.done){if(comparison?.delaySeconds!=null)episode.step();else await frame();if(cancelRequested&&episode.pending){episode.cancelPending('operator-stop');break;}if(!episode.pending)break;if(onProgress&&episode.tick-lastProgressTick>=progressTicks){lastProgressTick=episode.tick;await onProgress({startedTick,tick:episode.tick,task:episode.proprioception().activeTask});}}}
+ try{while(episode.pending&&!episode.done){if(collecting||comparison?.stepLocalTasks&&!modelRequestInFlight||comparison?.delaySeconds!=null)episode.step();else await frame();if(cancelRequested&&episode.pending){episode.cancelPending('operator-stop');break;}if(!episode.pending)break;if(onProgress&&episode.tick-lastProgressTick>=progressTicks){lastProgressTick=episode.tick;await onProgress({startedTick,tick:episode.tick,task:episode.proprioception().activeTask});}}}
  finally{if(!modelRequestInFlight)advancing=false;}sync();renderLog();if(action.type==='visualMove')drawVisualSelection();return episode.done&&!['stop','report'].includes(action.type)?{ok:false,reason:'episode-ended',action:action.type}:episode.lastResult??result;
 }
 const localToolNames={visualMove:'navigate_to_visual_point',moveTo:'navigate_to_waypoint',survey:'survey_targets',wait:'wait_and_observe',suppress:'run_suppression_skill',suppressAndVerify:'suppress_and_verify',report:'report_episode'};
@@ -297,13 +414,13 @@ async function callLocalExecutor(action,options={}){
  return {tool,taskId:task.id,status:task.status,maxDurationTicks,arguments:structuredClone(action),startedTick,finishedTick:episode.tick,simulatedDurationSeconds:(episode.tick-startedTick)*.05,result:receipt};
 }
 function reset(){
- scenePaused=false;$('pause-scene').textContent='暂停仿真';const selected=getCase($('scenario').value);if(selected.split!=='development')throw Error('reserved case is not available in development UI');episode=$('navigation-mode').value==='visual'?new VisualEpisode(nav,candidateGeometry,depthGeometry,selected.config,selected.seed,crypto.randomUUID()):$('navigation-mode').value==='dynamic'?new CandidateEpisode(nav,candidateGeometry,selected.config,selected.seed,crypto.randomUUID()):new ($('engine').value==='continuous'?ThermalEpisode:Episode)(nav,selected.config,selected.seed,crypto.randomUUID());selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
- policy=null;policyKind='manual';modelRun=null;taskRuntime=null;cancelRequested=false;lastPackets=[];surveyViews=[];lastSaved=null;baselines.clear();$('outcome').textContent='';$('status').textContent=isVisual()?(serviceAvailable?'点击「运行模型闭环」，模型将根据三路观测决定下一步，无需手动选点。':'模型服务未连接，可查看三路观测。'):serviceAvailable?'场景就绪 · 可运行案例、规则或模型闭环':'场景就绪 · 可运行案例或规则演示';$('error').textContent='';$('validation').textContent='尚未校验';sync();renderLog();
- publicFrames=[];fixedBaseline=null;fixedRgbReference=null;initialTarget=null;conflictVersion=0;
+ scenePaused=false;$('pause-scene').textContent='暂停仿真';const selected=getCase($('scenario').value);if(selected.split!=='development'&&!(selected.split==='reserved'&&comparison?.split==='reserved'&&comparison.reservedEvaluation===true))throw Error('reserved case is not available in development UI');episode=$('navigation-mode').value==='visual'?new VisualEpisode(nav,candidateGeometry,depthGeometry,selected.config,selected.seed,crypto.randomUUID()):$('navigation-mode').value==='dynamic'?new CandidateEpisode(nav,candidateGeometry,selected.config,selected.seed,crypto.randomUUID()):new ($('engine').value==='continuous'?ThermalEpisode:Episode)(nav,selected.config,selected.seed,crypto.randomUUID());selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
+ policy=null;policyKind='manual';modelRun=null;taskRuntime=null;cancelRequested=false;localFeatureSequence=[];lastPackets=[];surveyViews=[];lastSaved=null;baselines.clear();$('outcome').textContent='';$('status').textContent=isVisual()?(serviceAvailable?'点击「运行模型闭环」，模型将根据三路观测决定下一步，无需手动选点。':'模型服务未连接，可查看三路观测。'):serviceAvailable?'场景就绪 · 可运行案例、规则或模型闭环':'场景就绪 · 可运行案例或规则演示';$('error').textContent='';$('validation').textContent='尚未校验';sync();renderLog();
+ publicFrames=[];fixedBaseline=null;previousFixedRgb=null;fixedRgbReference=null;referenceScreenPresent=null;initialTarget=null;conflictVersion=0;
  observer.reset();if(exportUrl){URL.revokeObjectURL(exportUrl);exportUrl=null;}$('download-log').hidden=true;
 }
 function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?replayCandidates:log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
-async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:SUITE_VERSION,caseId:$('scenario').value,split:'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch(modelApi('save-run'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
+async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:SUITE_VERSION,caseId:$('scenario').value,split:comparison?.split==='reserved'?'reserved':'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch(modelApi('save-run'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
 async function scriptedDemo(){
  if(isVisual())throw Error('脚本演示请切换到候选点或固定点位对照');
  reset();policyKind='scripted-demo';scriptActive=true;scriptStop=false;observer.stage('固定脚本演示 · 未调用模型');$('status').textContent='正在运行案例脚本';$('stop-script').disabled=false;
@@ -360,6 +477,47 @@ function beginModelRequest(input,indices){
   observer.reply(turn,reply);
   return Promise.resolve({reply,turn,input,indices,captureTick,wallMs:0,capturedConflictVersion});
  }
+ const selectedPolicy=activePolicyMode();
+ if(LOCAL_MODES[selectedPolicy]){
+  const localInput=currentLocalInput(),packets=lastPackets;
+  modelRequestCaptureTick=captureTick;modelRequestStartedAt=startedAt;modelRequestInFlight=true;
+  const promise=(async()=>{let reply;
+   try{
+    if(!(episode instanceof CandidateEpisode)||isVisual())throw Error('本地策略仅支持动态候选导航');
+    const variant=LOCAL_MODES[selectedPolicy];
+    const vision=variant==='gru_pixel_yolo'?await inferPublicVision(packets):[];
+    const previous=localFeatureSequence.at(-1)?.slice(0,FEATURE_WIDTH);
+    const vector=extractPublicFeatures(localInput,{previous:{vector:previous}});
+    const yoloVector=vision.length?extractYoloFeatures(vision):[];
+    const onlineVector=variant==='mlp_reactive'?extractReactiveFeatures(vector):vector;
+    if(!['mlp_ledger','mlp_reactive'].includes(variant))localFeatureSequence.push(onlineVector.concat(yoloVector));
+    const sequence=variant==='mlp_ledger'?[removeTemporalFeatures(vector)]:variant==='mlp_reactive'?[onlineVector]:localFeatureSequence;
+    const r=await fetch('/fire-demo-api/local-policy-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant,sequence})});
+    if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
+    const raw=await r.json(),selected=selectLegalPrediction(raw,localInput,maskAndDecodeAction);
+    const metadata=localPolicyInfo?.variants?.find(v=>v.variant===variant),suppression=localInput.history.filter(row=>
+     ['suppress','suppressAndVerify'].includes(row.action?.type)&&(row.result?.used>0||(row.result?.steps??[]).some(step=>step.action?.type==='suppress'&&(step.result?.used??0)>0))).at(-1);
+    const escalatedTargets=modelRun?.hybridEscalatedTargets??[];
+    const gate=await choosePolicyReply(selectedPolicy,selected,metadata,localInput,async()=>{
+     modelRun.hybridEscalationCount++;
+     if(suppression?.action?.target&&!escalatedTargets.includes(suppression.action.target))escalatedTargets.push(suppression.action.target);
+     modelRun.hybridEscalatedTargets=escalatedTargets;
+     advancing=true;
+     const remote=await fetch(modelApi('model-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+     if(!remote.ok)throw Error('C 组升级请求 HTTP '+remote.status);
+     return remote.json();
+    },{used:modelRun?.hybridEscalationCount??0,maxCalls:2,escalatedTargets});
+    const local={variant,confidence:selected.confidence,margin:selected.margin,entropy:selected.entropy,device:selected.device,
+     hybridThreshold:metadata?.hybridThreshold??null,hybridMarginThreshold:metadata?.hybridMarginThreshold??null,
+     upgraded:gate.upgraded,escalationReason:gate.reason,hybridEscalationCount:modelRun?.hybridEscalationCount??0,
+     probabilities:selected.probabilities,rawActionIndex:selected.rawActionIndex,
+     actionIndex:selected.actionIndex,inferenceMs:selected.inferenceMs,yoloInferenceMs:vision.reduce((n,r)=>n+r.inferenceMs,0)};
+    reply=gate.upgraded?{...gate.remote,local}:{ok:true,action:selected.action,callId:null,latencyMs:selected.inferenceMs,usage:null,local};
+   }catch(e){reply={ok:false,callId:null,latencyMs:null,error:e.message};}
+   finally{modelRequestInFlight=false;if(!episode.pending)advancing=false;sync();}
+   observer.reply(turn,reply);return {reply,turn,input,indices,captureTick,responseTick:episode.tick,wallMs:performance.now()-startedAt,capturedConflictVersion};
+  })();return promise;
+ }
  modelRequestCaptureTick=captureTick;modelRequestStartedAt=startedAt;modelRequestInFlight=true;advancing=true;
  const promise=(async()=>{
   let reply;
@@ -406,9 +564,10 @@ function recordModelCall(envelope,discardReason){
  const {captureTick,responseTick,input,wallMs}=envelope;
  const call={...receipt,captureTick,responseTick,wallMs,simulatedSecondsElapsed:Number(((responseTick-captureTick)*.05).toFixed(3)),
   simulationSpeed:Number($('speed').value),decisionTick:responseTick,requestDuringLocalTask:Boolean(input.proprioception.busy),
-  sourceTaskId:input.proprioception.activeTask?.taskId??null,requestSha256:inspection?.requestSha256??null};
+  sourceTaskId:input.proprioception.activeTask?.taskId??null,requestSha256:inspection?.requestSha256??null,local:receipt.local??null};
  if(discardReason)call.discardReason=discardReason;
  modelRun.calls.push(call);
+ if(call.local){modelRun.localPredictionCount++;if(call.local.upgraded&&call.callId)modelRun.cloudCallCount++;}else if(call.callId)modelRun.cloudCallCount++;
 }
 function modelControls(){
  $('pause-model').disabled=!modelActive;$('pause-model').textContent=modelActive&&pauseRequested?'继续连续运行':'每步后暂停';
@@ -421,14 +580,18 @@ async function waitForOperator(){
  }
 }
 async function modelBaseline(){
- reset();policyKind='vlm';policy={decisions:[]};
+ const selectedPolicy=activePolicyMode(),localMode=Boolean(LOCAL_MODES[selectedPolicy]);
+ if(localMode&&$('navigation-mode').value!=='dynamic')throw Error('本地策略需要动态候选导航');
+ if(localMode)candidateGroup='C';
+ reset();policyKind=localMode?'local-policy':'vlm';policy={decisions:[]};
  modelActive=true;pauseRequested=false;stopRequested=false;stepPermit=false;modelRequestInFlight=false;modelRequestCaptureTick=null;modelControls();
  const info=comparison?.delaySeconds!=null?{model:'deterministic-public-pixel-rule',maxCallsPerEpisode:comparison.maxCalls}:
+  localMode?await (async()=>{const variant=LOCAL_MODES[selectedPolicy];const availability=localPolicyInfo?.variants?.find(v=>v.variant===variant);if(!availability?.available)throw Error(`本地策略 ${variant} 尚无可用训练权重`);if(selectedPolicy==='H_hybrid'&&(!Number.isFinite(availability.hybridThreshold)||!Number.isFinite(availability.hybridMarginThreshold)))throw Error('H_hybrid 缺少冻结验证阈值');return {model:selectedPolicy==='H_hybrid'?'H_hybrid':variant,localPolicy:true,variant,hybridThreshold:availability.hybridThreshold,hybridMarginThreshold:availability.hybridMarginThreshold,weightsSha256:availability.weightsSha256,maxCallsPerEpisode:36};})():
   await fetch(modelApi('model-info')+(comparison?.run?'&':'?')+'navigation='+$('navigation-mode').value+'&group='+candidateGroup).then(r=>{if(!r.ok)throw Error('无法读取本地模型配置');return r.json();});
  if(comparison)info.maxCallsPerEpisode=Math.min(info.maxCallsPerEpisode,comparison.maxCalls);
- modelRun={...info,experimentGroup:comparison||episode instanceof CandidateEpisode&&!isVisual()?candidateGroup:null,comparisonRun:comparison?.run??null,
+ modelRun={...info,cloudCallCount:0,localPredictionCount:0,hybridEscalationCount:0,hybridEscalatedTargets:[],experimentGroup:comparison?.localMode??comparison?.policyMode??(comparison||episode instanceof CandidateEpisode&&!isVisual()?candidateGroup:null),comparisonRun:comparison?.run??null,
   injectedDelaySeconds:comparison?.delaySeconds??null,startedAt:new Date().toISOString(),calls:[],stopReason:null,infrastructureFailure:false};
- $('model-status').textContent=`${info.model} · 仅服务端持有凭据 · 正在采集图像`;await observe();let prefetchedDecision=null;
+ $('model-status').textContent=localMode?`${info.model} · 本地推理`:`${info.model} · 仅服务端持有凭据 · 正在采集图像`;await observe();let prefetchedDecision=null;
  while(!episode.done){
   await waitForOperator();
   if(stopRequested&&prefetchedDecision){
@@ -506,29 +669,43 @@ async function modelBaseline(){
   recordModelCall(abandoned,'world-ended-before-tool-execution');
   observer.executing(abandoned.turn,abandoned.reply.action,'supervisor');observer.executed(abandoned.turn,{ok:false,reason:'world-ended-before-tool-execution'});
  }
- modelRun.finishedAt=new Date().toISOString();$('model-status').textContent=`${info.model} · ${modelRun.calls.length} 次请求 · 网络累计 ${(modelRun.calls.reduce((s,c)=>s+(c.latencyMs??0),0)/1000).toFixed(1)} s · ${modelRun.stopReason??'回合结束'}`;
+ modelRun.finishedAt=new Date().toISOString();$('model-status').textContent=localMode?`${info.model} · ${modelRun.calls.length} 次本地决策 · ${modelRun.cloudCallCount} 次云端调用 · ${modelRun.stopReason??'回合结束'}`:`${info.model} · ${modelRun.calls.length} 次请求 · 网络累计 ${(modelRun.calls.reduce((s,c)=>s+(c.latencyMs??0),0)/1000).toFixed(1)} s · ${modelRun.stopReason??'回合结束'}`;
  modelActive=false;modelControls();observer.stage(modelRun.stopReason==='operator-stop'?'已按用户要求结束':'回合结束');
  renderLog();verify();await save();return {caseId:$('scenario').value,path:lastSaved.path,outcome:episode.outcome,infrastructureFailure:modelRun.infrastructureFailure};
 }
 async function modelBatch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`模型运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;const r=await modelBaseline();batchResults.push(r);$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);if(r.infrastructureFailure)break;}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
 async function runComparison(options){
  if(busy||!loaded||!serviceAvailable)throw Error('comparison renderer unavailable');
- if(!/^D(?:0[1-9]|1[0-2])-[ABC]$/.test(options.run)||!Number.isInteger(options.maxCalls)||options.maxCalls<1||options.maxCalls>36||
+ const group=options.run.slice(4),caseId=options.caseId??options.run.slice(0,3),caseRow=CASES.find(row=>row.id===caseId);
+ const reserved=options.split==='reserved';
+ const validRun=options.run.startsWith(caseId+'-')&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6])-(?:[ABC]|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid)$/.test(options.run);
+ const validSplit=caseRow?.split===(reserved?'reserved':'development');
+ const policyMode=options.policyMode??options.localMode??'cloud';
+ if(!validRun||!validSplit||policyMode!=='cloud'&&(!LOCAL_MODES[policyMode]||policyMode!==group.replace(/-r[1-3]$/,''))||
+  policyMode==='cloud'&&!['A','B','C'].includes(group)||
+  !Number.isInteger(options.maxCalls)||options.maxCalls<1||options.maxCalls>36||
   options.delaySeconds!=null&&(!Number.isInteger(options.delaySeconds)||options.delaySeconds<1||options.delaySeconds>60))throw Error('invalid comparison options');
- busy=true;comparison=options;
- candidateGroup=options.run.at(-1);$('scenario').value=options.run.slice(0,3);$('navigation-mode').value='dynamic';$('speed').value='1';
+ if(reserved){
+  const permission=await fetch('/fire-demo-api/comparison-scope?run='+encodeURIComponent(options.run));
+  if(!permission.ok||!(await permission.json()).reserved)throw Error('reserved comparison not authorized');
+ }
+ busy=true;comparison={...options,reservedEvaluation:reserved};
+ candidateGroup=policyMode==='cloud'?group==='H_hybrid'?'C':group:'C';
+ if(!$('scenario').querySelector(`option[value="${caseId}"]`))$('scenario').add(new Option(`${caseId} · 保留评测`,caseId));
+ $('scenario').value=caseId;$('navigation-mode').value='dynamic';$('speed').value='1';
  controls(true);
  try{return await modelBaseline();}
- finally{comparison=null;candidateGroup=$('candidate-group').value;busy=false;modelActive=false;controls(!loaded);}
+ finally{if(reserved)$('scenario').querySelector(`option[value="${caseId}"]`)?.remove();comparison=null;candidateGroup=$('candidate-group').value;busy=false;modelActive=false;controls(!loaded);}
 }
 async function batch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;batchResults.push(await baseline());$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
-function controls(disabled){for(const id of ['navigation-mode','candidate-select','candidate-go','engine','script-run','scenario','baseline','reset','capture','wait','inspect','operate','suppress','verify','save','model-run','model-batch','batch','preview-input','local-perception-run'])$(id).disabled=disabled;for(const id of ['model-run','model-batch'])$(id).disabled=disabled||!serviceAvailable;$('local-perception-run').disabled=disabled||!localPerceptionAvailable;$('engine').disabled=disabled||$('navigation-mode').value!=='fixed';$('candidate-group').disabled=disabled||$('navigation-mode').value!=='dynamic';for(const id of ['script-run','baseline','batch','inspect','operate'])$(id).disabled=disabled||isVisual();$('candidate-go').disabled=disabled||!candidateCatalog?.candidates.length;$('cancel-batch').disabled=!loaded;$('stop-script').disabled=!scriptActive;modelControls();}
+function controls(disabled){for(const id of ['navigation-mode','candidate-select','candidate-go','engine','script-run','scenario','baseline','reset','capture','wait','inspect','operate','suppress','verify','save','model-run','model-batch','batch','preview-input','local-perception-run','policy-mode'])$(id).disabled=disabled;const localSelected=LOCAL_MODES[$('policy-mode').value];$('model-run').disabled=disabled||(localSelected?!localPolicyInfo?.variants?.some(v=>v.variant===localSelected&&v.available):!serviceAvailable);$('model-batch').disabled=disabled||!serviceAvailable;$('local-perception-run').disabled=disabled||!localPerceptionAvailable;$('engine').disabled=disabled||$('navigation-mode').value!=='fixed';$('candidate-group').disabled=disabled||Boolean(localSelected)||$('navigation-mode').value!=='dynamic';for(const id of ['script-run','baseline','batch','inspect','operate'])$(id).disabled=disabled||isVisual();$('candidate-go').disabled=disabled||!candidateCatalog?.candidates.length;$('cancel-batch').disabled=!loaded;$('stop-script').disabled=!scriptActive;modelControls();}
 async function guarded(fn){if(busy)return;busy=true;controls(true);try{await fn();}catch(e){runtimeErrors.push(e.stack??String(e));$('error').textContent=e.message;observer.stage('运行失败');console.error(e);}finally{busy=false;modelActive=false;controls(!loaded);}}
 $('pause-model').onclick=()=>{pauseRequested=!pauseRequested;stepPermit=false;modelControls();if(!pauseRequested)wakeModel?.();};
 $('step-model').onclick=()=>{stepPermit=true;wakeModel?.();};
 $('stop-model').onclick=()=>{scenePaused=false;$('pause-scene').textContent='暂停仿真';stopRequested=true;cancelRequested=true;cancelBatch=true;wakeModel?.();modelControls();$('model-status').textContent='正在取消当前有界任务；已发出的请求返回后保存回合，不再发起下一次请求。';};
 $('navigation-mode').onchange=()=>guarded(async()=>{if($('navigation-mode').value!=='fixed')$('engine').value='continuous';reset();await observe();await previewInput();});
 $('candidate-group').onchange=()=>guarded(async()=>{candidateGroup=$('candidate-group').value;reset();await observe();await previewInput();});
+$('policy-mode').onchange=()=>guarded(async()=>{if($('policy-mode').value!=='cloud'){$('navigation-mode').value='dynamic';candidateGroup='C';$('candidate-group').value='C';}reset();await observe();await previewInput();});
 $('candidate-go').onclick=()=>guarded(async()=>{await manualAct({type:'moveTo',viewpoint:$('candidate-select').value});await observe();await previewInput();});
 $('engine').onchange=()=>guarded(async()=>{reset();await observe();await previewInput();});
 $('script-run').onclick=()=>guarded(scriptedDemo);
@@ -554,8 +731,9 @@ async function main(){
  rig=new Go2MeshRig(app,app.root,new Go2VisualAssetCache(app),'official-mesh');while(rig.getStatus().phase==='loading')await frame();
  try{const r=await fetch('/fire-demo-api/model-info?navigation='+$('navigation-mode').value);serviceAvailable=r.ok&&Boolean((await r.json()).model);}catch{serviceAvailable=false;}
  try{const r=await fetch('/fire-demo-api/local-perception-info'),info=await r.json();localPerceptionAvailable=r.ok&&info.available;$('local-perception-status').textContent=localPerceptionAvailable?`本地感知可用 · ${info.model} · 权重 ${info.checkpoint} · 尚未推理`:'本地感知不可用 · 检查本机 Python 与模型权重';}catch{localPerceptionAvailable=false;$('local-perception-status').textContent='本地感知服务不可用';}
+ try{const r=await fetch('/fire-demo-api/local-policy-info');localPolicyInfo=r.ok?await r.json():null;}catch{localPolicyInfo=null;}
  $('service-status').textContent=serviceAvailable?'本地网关就绪 · 点击「运行模型闭环」后才请求远端模型':'远端多模态模型服务未连接，可运行本地感知或离线案例';loaded=true;reset();await observe();await previewInput();controls(false);
- window.episodeDiagnostics={get visualSelection(){return visualSelection},get grounding(){return episode.lastGrounding??null},get observationId(){return episode.visualObservation?.id??null},get candidates(){return candidateCatalog},get selectedCandidate(){return selectedCandidate},get serviceAvailable(){return serviceAvailable},get localPerceptionAvailable(){return localPerceptionAvailable},get localPerceptionRuns(){return structuredClone(localPerceptionRuns)},get spectator(){return orbit.pose()},get sensorPose(){return {fixed:poseFor('fixed'),robot:poseFor('robot')}},get paused(){return scenePaused},get state(){return episode.state()},get packets(){return lastPackets.map(({image,...p})=>p)},get events(){return episode.events},get decisions(){return policy?.decisions??[]},get saved(){return lastSaved},get ready(){return loaded&&!busy},get validation(){return $('validation').textContent},get errors(){return runtimeErrors},get materialTags(){return materialRows.reduce((a,r)=>(a[r.tag]=(a[r.tag]??0)+1,a),{})}};
+ window.episodeDiagnostics={get visualSelection(){return visualSelection},get grounding(){return episode.lastGrounding??null},get observationId(){return episode.visualObservation?.id??null},get candidates(){return candidateCatalog},get selectedCandidate(){return selectedCandidate},get serviceAvailable(){return serviceAvailable},get localPerceptionAvailable(){return localPerceptionAvailable},get localPerceptionRuns(){return structuredClone(localPerceptionRuns)},get spectator(){return orbit.pose()},get sensorPose(){return {fixed:poseFor('fixed'),robot:poseFor('robot')}},get paused(){return scenePaused},get state(){return episode.state()},get publicInput(){return currentPolicyInput({includeCues:true})},get packets(){return lastPackets.map(({image,...p})=>p)},get events(){return episode.events},get decisions(){return policy?.decisions??[]},get saved(){return lastSaved},get ready(){return loaded&&!busy},get trainingProgress(){return document.documentElement.dataset.trainingProgress??null},get validation(){return $('validation').textContent},get errors(){return runtimeErrors},get materialTags(){return materialRows.reduce((a,r)=>(a[r.tag]=(a[r.tag]??0)+1,a),{})},collectTrainingEpisode,startTrainingCollection};
  if(new URLSearchParams(location.search).get('comparison')==='1')window.episodeDiagnostics.runComparison=runComparison;
 }
 main().catch(e=>{runtimeErrors.push(e.stack??String(e));$('error').textContent=e.message;console.error(e);});

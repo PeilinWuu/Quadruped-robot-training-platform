@@ -3,6 +3,7 @@
 面向室内火情场景的**多模态主动感知、低频高层任务规划与本地复核执行**研究工作流（基于 PlayCanvas / React / Vite / Node 本地网关与 Go2 官方网格）。
 
 - **当前主线入口**：[研究进展与实验状态](docs/CURRENT_RESEARCH_STATUS.md) · [项目交接说明](docs/ANTIGRAVITY_HANDOFF.md) · [文档总导航](docs/README.md)
+- **Step 2A 历史训练结果**：[此前三种本地策略与云端对照](outputs/fire_app_demo/policy_training/dev12-local-vs-cloud.md)；当前四种冻结候选权重位于 [checkpoints](tools/fire-episode/policy-training/checkpoints/)
 - **模型与训练文档**：[模型接入与协议合同](tools/fire-episode/MODEL_INTEGRATION.md) · [训练前本地感知与审核](tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md)
 
 ---
@@ -19,6 +20,8 @@ npm run dev
 打开 `http://127.0.0.1:5173/` 即可**直接进入火情案例工作台**（`?view=fire-demo` 仍兼容；已归档的旧版 `office_01` GS 监控大屏可通过顶部按钮或 `?view=legacy-platform` 访问）。
 
 工作台默认选择**动态候选导航和 C 组**，启用多目标调查、本地处置复核、核验就绪度及公开热像和固定 RGB 像素摘要。策略组下拉框可切换 B（闭环技能与核验就绪度）或 A（原子动作基线），切换后从回合初始时刻重新采样。也可切换到模型自主选点或固定点位模式。
+
+「策略执行」可切换纯当前帧 MLP、单帧显式账本 MLP、像素 GRU、像素 + YOLO GRU 和 Hybrid。本地策略默认从仓库内带 SHA-256 的冻结候选权重加载，也可用 `FIRE_POLICY_DIR` 指定。四种纯本地模式无需云端凭据。Hybrid 使用验证集冻结阈值，每回合最多升级两次到 C 组。
 
 ```powershell
 # 运行火情工作台、候选/视觉导航、网关与上下文合同测试
@@ -49,7 +52,7 @@ powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Se
 | 传感器输入 | 同步采集**固定 RGB、机载 RGB、机载相对表面热像**（`960x540`） | 自由 3D 展示相机只供页面观察，严禁进入推理；热像为几何表面相对热代理，非标定真实温度 |
 | 导航与地图 | 动态候选导航（支持两目标 `survey` 与延迟重绑定）及图像像素选点导航 | 仍依赖预建导航栅格、模拟深度与已知相机外参，**不是**在线自主建图 / SLAM |
 | 异步与复核 | `LocalTaskRuntime` 限时任务句柄。默认 C 组在技能期间完成本地采样后才请求下一步，并在报告到达后核查当前公开证据 | 模型响应作为提议；处置与热像运行在仿真中 |
-| 本地感知 | 显式触发本机持久 YOLO11n-seg worker 对同步双路 RGB 推理，并支持人工质量/证据审核记录 | 当前 checkpoint 来自既有办公室数据，尚未批准训练集导出，**尚无**已训练高层策略 |
+| 本地感知 | 显式触发本机持久 YOLO11n-seg worker 对同步双路 RGB 推理，并支持人工质量/证据审核记录 | 现有感知权重来自办公室数据。Step 2A 高层策略在独立随机仿真回合训练并通过开发集评测 |
 
 ---
 
@@ -61,8 +64,8 @@ powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Se
    - 冻结开发集 D01–D12 的真实单路对照中，B/C 分别通过 **7/12、9/12**。排除处置无效的 D03 后，分别为 **7/11、9/11**。两组误报完成和资源误用均为 0。汇总脚本读取原始批次并核对策略哈希、调用时序和回放。 [完整成绩与复跑入口](docs/CURRENT_RESEARCH_STATUS.md)
 2. **阶段 2：分析调度、观测与处置决策的剩余瓶颈**
    - 以冻结的开发集对照和原始调用记录为依据，区分报告截止、证据缺失与处置未生效。评测沿用 120 秒仿真上限与独立评分器。
-3. **阶段 3（后续推进）：人工审核数据与结构化高层小策略训练**
-   - 在工作台积累固定/机载 RGB 人工审核记录（审核字段与训练标签独立），按**独立火场过程/场景布局**划分数据（不随机拆分相邻帧），再训练吃结构化证据与历史账本的轻量高层策略（先影子模式对比，再受约束闭环执行）。
+3. **阶段 3（当前）：冻结候选策略并执行一次保留集评测**
+   - Step 2A 已完成 252 个独立随机过程采集、公开证据审计和四种策略训练；当前候选权重与验证集门控阈值已纳入版本控制。纯当前帧模型的 D01–D12 全量新评测正在进行。完成后先创建本地 Pre-Holdout Freeze Commit，再一次性评测 H01–H06；保留集结果只作最终报告，不用于回调策略。
 
 ---
 

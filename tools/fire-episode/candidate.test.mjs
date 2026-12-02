@@ -187,7 +187,7 @@ test('observation windows produce synchronized middle and final samples with no 
 
 test('15-second report delay refreshes a matching public pair and rejects occlusion, renewed heat or conflicting work',async()=>{
  const action={type:'report',conclusion:'controlled'};
- const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,rgb:{warmChangePixels:0},
+ const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,screenPresent:false,referenceScreenPresent:false,rgb:{warmChangePixels:0},
   thermal:{hotPixels:0,peakRelative:.02}});
  const history=[{action:suppressionPlan,finishedTick:120,result:{steps:[{action:{type:'suppress'},finishedTick:50,result:{used:5}}]}}];
  const readings=[cold(70),cold(120)];
@@ -205,6 +205,23 @@ test('15-second report delay refreshes a matching public pair and rejects occlus
  assert.equal(reviewCandidateReport({...input,frames:[cold(480)]}).reason,'report-missing-spaced-observations');
 });
 
+test('known removed-screen RGB baseline is discounted only after spaced stable public frames and cool observable thermal evidence',()=>{
+ const frame=(tick,screenPresent,overrides={})=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,
+  screenPresent,referenceScreenPresent:true,rgb:{warmChangePixels:900,warmChangeDelta:10,intervalWarmChangePixels:0},
+  thermal:{hotPixels:0,peakRelative:.02},...overrides});
+ const frames=[{...frame(0,true),rgb:{warmChangePixels:0,warmChangeDelta:0,intervalWarmChangePixels:0}},
+  frame(180,false),frame(240,false)];
+ const input={conclusion:'normal',captureTick:240,initialTarget:'tv',referenceScreenPresent:true,frames,history:[]};
+ const adjusted=reviewCandidateReport(input);
+ assert.equal(adjusted.ok,true);assert.equal(adjusted.fixedRgbOcclusionAdjusted,true);
+ const hot=[...frames.slice(0,2),frame(240,false,{thermal:{hotPixels:30,peakRelative:.2}})];
+ assert.equal(reviewCandidateReport({...input,frames:hot}).reason,'report-current-surface-still-hot');
+ const unstable=[...frames.slice(0,2),frame(240,false,{rgb:{warmChangePixels:900,warmChangeDelta:300,intervalWarmChangePixels:300}})];
+ assert.equal(reviewCandidateReport({...input,frames:unstable}).reason,'report-current-rgb-anomaly');
+ const blocked=[frames[0],frame(240,true)];
+ assert.equal(reviewCandidateReport({...input,frames:blocked}).reason,'report-current-rgb-anomaly');
+});
+
 test('candidate gateway confines group A to atomic actions and group C recomputes image-only summaries',()=>{
  const e=make(),input=imageInput(e),gateway=new CandidateGateway({nav,geometry});
  input.experimentGroup='A';
@@ -220,7 +237,8 @@ test('candidate gateway confines group A to atomic actions and group C recompute
  const withSummary=imageInput(e);
  withSummary.experimentGroup='C';
  withSummary.recentViews=[{tick:0,packets:past}];
- withSummary.fixedRgbReference=past[0];
+ withSummary.fixedRgbReference={...past[0],screenPresent:e.candidates().screenPresent};
+ withSummary.referenceScreenPresent=past[0].screenPresent??e.candidates().screenPresent;
  withSummary.surfaceThermalPixels={injectedLabel:'must not cross'};
  const clean=gateway.cleanInput(withSummary);
  assert.equal(clean.surfaceThermalPixels.current.tick,60);
@@ -235,13 +253,15 @@ test('candidate gateway confines group A to atomic actions and group C recompute
 });
 
 test('public verification status matches clearance evidence and is allowlisted on the wire',()=>{
- const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,rgb:{warmChangePixels:0},
+ const cold=tick=>({tick,valid:true,robot:[1,2],target:'tv',visibility:1,screenPresent:false,rgb:{warmChangePixels:0},
   thermal:{hotPixels:0,peakRelative:.02}});
  const e=make(),gateway=new CandidateGateway({nav,geometry});
  act(e,{type:'wait',duration:12});
  const input=imageInput(e),frames=[cold(180),cold(240)];
- const status=candidateVerificationStatus({tick:240,frames,history:[],initialTarget:'tv'});
+ input.referenceScreenPresent=false;
+ const status=candidateVerificationStatus({tick:240,frames,history:[],initialTarget:'tv',referenceScreenPresent:false});
  assert.deepEqual(status,{elapsedSimSeconds:12,normalWindowReached:true,observationTick:240,suppressionCount:0,
+  screenPresent:false,referenceScreenPresent:false,fixedRgbOcclusionAdjusted:false,
   conclusion:'normal',spacedCoolOrNormalPairReady:true,reason:'public-evidence-confirmed',observationTicks:[180,240]});
  const occluded=[frames[0],{...frames[1],visibility:0}];
  assert.equal(candidateVerificationStatus({tick:240,frames:occluded,history:[],initialTarget:'tv'}).reason,'target-surface-not-observable');

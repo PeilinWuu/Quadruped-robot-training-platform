@@ -1,0 +1,31 @@
+{
+  "schema": "fire-policy-model-v1",
+  "variant": "gru_pixel",
+  "inputWidth": 71,
+  "actions": [
+    "survey:tv",
+    "survey:stove",
+    "moveTo:tv",
+    "moveTo:stove",
+    "suppressAndVerify:tv",
+    "suppressAndVerify:stove",
+    "wait:6",
+    "wait:12",
+    "report:normal",
+    "report:controlled",
+    "report:unresolved",
+    "survey:tv+stove"
+  ],
+  "temperature": 0.8417102098464966,
+  "hybridThreshold": 0.5121496319770813,
+  "hybridMarginThreshold": 0.024492651224136353,
+  "hybridThresholdRule": "validation confidence >= threshold retained at least 90% accuracy on >=20 decisions; otherwise threshold 1",
+  "hybridMarginThresholdRule": "validation margin >= threshold retained at least 90% accuracy on >=20 decisions; otherwise threshold 1",
+  "device": "cuda",
+  "bestValLoss": 0.08499412052333355,
+  "valAccuracy": 0.9804878048780488,
+  "bestEpoch": 43,
+  "featureSchema": "public-fire-policy-features-v3",
+  "weightsSha256": "f94eb19b10a6d3d7a20038973fd29e0b1d466f5cce3603af59e39e00d1032976",
+  "epochs": 80
+}
