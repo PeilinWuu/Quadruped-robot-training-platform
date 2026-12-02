@@ -3,7 +3,7 @@
 面向室内火情场景的**多模态主动感知、低频高层任务规划与本地复核执行**研究工作流（基于 PlayCanvas / React / Vite / Node 本地网关与 Go2 官方网格）。
 
 - **当前主线入口**：[研究进展与实验状态](docs/CURRENT_RESEARCH_STATUS.md) · [项目交接说明](docs/ANTIGRAVITY_HANDOFF.md) · [文档总导航](docs/README.md)
-- **Step 2A 历史训练结果**：[此前三种本地策略与云端对照](outputs/fire_app_demo/policy_training/dev12-local-vs-cloud.md)；当前四种冻结候选权重位于 [checkpoints](tools/fire-episode/policy-training/checkpoints/)
+- **Step 2A 训练与评测**：[D01–D12 开发集报告](outputs/fire_app_demo/comparisons/dev12-real-summary.md) · [H01–H06 留出评测记录及协议偏差](outputs/fire_app_demo/policy_training/holdout6-final-report.md) · [冻结候选权重](tools/fire-episode/policy-training/checkpoints/)
 - **模型与训练文档**：[模型接入与协议合同](tools/fire-episode/MODEL_INTEGRATION.md) · [训练前本地感知与审核](tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md)
 
 ---
@@ -64,8 +64,8 @@ powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Se
    - 冻结开发集 D01–D12 的真实单路对照中，B/C 分别通过 **7/12、9/12**。排除处置无效的 D03 后，分别为 **7/11、9/11**。两组误报完成和资源误用均为 0。汇总脚本读取原始批次并核对策略哈希、调用时序和回放。 [完整成绩与复跑入口](docs/CURRENT_RESEARCH_STATUS.md)
 2. **阶段 2：分析调度、观测与处置决策的剩余瓶颈**
    - 以冻结的开发集对照和原始调用记录为依据，区分报告截止、证据缺失与处置未生效。评测沿用 120 秒仿真上限与独立评分器。
-3. **阶段 3（当前）：冻结候选策略并执行一次保留集评测**
-   - Step 2A 已完成 252 个独立随机过程采集、公开证据审计和四种策略训练；当前候选权重与验证集门控阈值已纳入版本控制。纯当前帧模型的 D01–D12 全量新评测正在进行。完成后先创建本地 Pre-Holdout Freeze Commit，再一次性评测 H01–H06；保留集结果只作最终报告，不用于回调策略。
+3. **阶段 3（当前）：完成冻结候选评估并修复评测归档流程**
+   - Step 2A 完成 252 个独立随机过程采集、公开证据审计、四种策略训练及 D01–D12 开发集评测。Pre-Holdout Freeze Commit 为 aeb6d0e105c293de0dd50f0e7e6bb3ab09e813c1。H01–H06 已执行，但 Cloud-C 的 H01 归档失败，且 H02-C 有三条中断尝试轨迹；报告披露协议偏差，本次结果不能称为完整的单次终极留出评测。
 
 ---
 
