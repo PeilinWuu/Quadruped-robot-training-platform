@@ -1,4 +1,4 @@
-import {readFileSync, mkdirSync, writeFileSync, existsSync, renameSync} from 'node:fs';
+import {readFileSync, mkdirSync, writeFileSync, existsSync, renameSync, readdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {homedir} from 'node:os';
@@ -34,7 +34,7 @@ const expectedGroups=full?groups.length===fullGroups.length&&fullGroups.every(gr
 if(!validMode||!['development','reserved'].includes(split)||!casePool.length||caseIds.some(id=>!casePool.some(c=>c.id===id))||
  groups.some(group=>!allowedGroups.includes(group))||!expectedGroups||
  new Set(groups).size!==groups.length||new Set(caseIds).size!==caseIds.length||
- split==='reserved'&&(args.mode!=='full'||args.cases!=='all'||jobs!==1||repeats!==1||maxCalls!==36||args['resume-dir'])||
+ split==='reserved'&&(args.mode!=='full'||args.cases!=='all'||jobs!==1||repeats!==1||maxCalls!==36)||
  split==='development'&&args.mode==='full'&&args.cases!=='all'||
  !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||
  !real&&!local&&!limit(delaySeconds,1,60)||!limit(repeats,1,3)||!policyMode&&repeats!==1)
@@ -46,8 +46,13 @@ const git=(...values)=>execFileSync('git',values,{cwd:root,encoding:'utf8'}).tri
 let freezeCommit=null;
 if(split==='reserved'){
  freezeCommit=git('rev-parse','HEAD');
- if(git('status','--porcelain')||git('log','-1','--format=%B').indexOf('Pre-Holdout Freeze')<0)
-  throw Error('reserved evaluation requires a clean Pre-Holdout Freeze commit');
+ const expectedFreeze='aeb6d0e105c293de0dd50f0e7e6bb3ab09e813c1';
+ const dirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).split(/\r?\n/).filter(Boolean);
+ if(freezeCommit!==expectedFreeze||git('log','-1','--format=%B').indexOf('Pre-Holdout Freeze')<0||
+  dirty.some(row=>!/^ M tools\/fire-episode\/(?:compare-candidate-modes\.mjs|demo-plugin\.mjs)$/.test(row)))
+  throw Error('reserved evaluation requires the frozen policy commit; only this comparison receipt hotfix may be dirty');
+ if(git('diff','--name-only','HEAD','--','tools/fire-episode/candidate-prompt.txt','tools/fire-episode/candidate-atomic-prompt.txt','tools/fire-episode/candidate-gateway.mjs','tools/fire-episode/candidate-protocol.mjs','tools/fire-episode/candidate-executor.mjs','tools/fire-episode/local-policy-protocol.mjs','tools/fire-episode/local-policy.mjs','tools/fire-episode/local-policy-worker.py','tools/fire-episode/policy-training/features.mjs','tools/fire-episode/policy-training/checkpoints','tools/fire-episode/demo-model.json'))
+  throw Error('frozen prompts, policies, features or checkpoints changed');
  const status=new LocalPolicyWorker({directory:checkpointDirectory});
  if(process.env.FIRE_POLICY_DIR||process.env.FIRE_VISION_MODEL||POLICY_VARIANTS.some(variant=>!status.info(variant).available))
   throw Error('reserved evaluation requires the frozen default checkpoints');
@@ -67,7 +72,7 @@ if(args['resume-dir']){
  const prior=read(join(directory,'comparison.json'));
  if(prior.mode!==args.mode||prior.split!==split||prior.jobs!==jobs||prior.maxCallsPerEpisode!==maxCalls||prior.repeats!==repeats||JSON.stringify(prior.caseIds)!==JSON.stringify(caseIds)||
   JSON.stringify(prior.groups)!==JSON.stringify(groups))throw Error('resume directory does not match comparison parameters');
- for(const row of prior.rows??[])if(row.outcome)results.set(row.name,row);
+ for(const row of prior.rows??[])if(row.outcome||row.error)results.set(row.name,row);
 }
 const round=(n,d=2)=>Number(n.toFixed(d));
 const mean=values=>values.length?round(values.reduce((sum,v)=>sum+v,0)/values.length):null;
@@ -112,7 +117,7 @@ function record(name){
   return file;
  });
  if(!real&&traces.length)throw Error('unexpected provider trace in delay injection');
- return {caseId:log.suite.caseId,group:log.modelRun.experimentGroup,model:log.modelRun.model,outcome,
+ return {caseId:log.suite.caseId,group:policyByRun[name]??log.modelRun.experimentGroup,model:log.modelRun.model,outcome,
   callMetrics:measured,
   modelDecisions:calls.map(c=>({captureTick:c.captureTick,responseTick:c.responseTick,action:c.action,latencyMs:c.latencyMs,
    discardReason:c.discardReason,error:c.error})),
@@ -153,11 +158,20 @@ function summarize(){
    return {label,all:summarizeCalls(measured),nineImages:{...summarizeCalls(nine),
     meanLowDetail:mean(nine.map(c=>c.lowDetail))}};
   }):[];
- const spans=rows.flatMap(row=>row.callMetrics??[]).map(call=>({id:call.callId,start:Date.parse(call.startedAt),ms:call.latencyMs}));
+ const traceFiles=[];
+ const walkCalls=directory=>{if(!existsSync(directory))return;for(const entry of readdirSync(directory,{withFileTypes:true})){
+  const file=join(directory,entry.name);if(entry.isDirectory())walkCalls(file);else if(entry.isFile()&&entry.name.endsWith('.json'))traceFiles.push(file);
+ }};
+ walkCalls(join(directory,'calls'));
+ const traces=traceFiles.map(file=>({file,trace:read(file)}));
+ const linked=new Set(rows.flatMap(row=>row.traces??[]).map(file=>resolve(directory,file)));
+ const spans=traces.map(({file,trace})=>({id:trace.callId,file,start:Date.parse(trace.startedAt),ms:trace.latencyMs}));
  const serialCallAudit=jobs===1&&spans.every(call=>Number.isFinite(call.start)&&Number.isFinite(call.ms))&&
   new Set(spans.map(call=>call.id)).size===spans.length&&spans.sort((a,b)=>a.start-b.start).every((call,i)=>!i||spans[i-1].start+spans[i-1].ms<=call.start);
+ const unreconciledProviderCalls=traces.filter(({file})=>!linked.has(file)).map(({file,trace})=>({run:file.split(/[\\/]/).at(-2),callId:trace.callId,
+  startedAt:trace.startedAt,latencyMs:trace.latencyMs,ok:trace.ok,totalTokens:trace.usage?.total_tokens??null}));
  const report={mode:args.mode,split,freezeCommit,delaySeconds,caseIds,groups,jobs,repeats,renderer,maxCallsPerEpisode:maxCalls,providerCallBudget:real?providerCallBudget:0,
-  serialCallAudit,
+  serialCallAudit,providerTraceCount:traces.length,unreconciledProviderCalls,
   complete,noFalseClearance,totals,rows,
   ...(previous?{previousBatch:{path:previous.path,jobs:previous.jobs,
    atomicBaseline:previous.rows.filter(row=>row.group==='A').map(({callMetrics,...row})=>row)}}:{}),callCohorts:cohorts};

@@ -133,7 +133,10 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         const restored=body.schema==='fire-episode-visual-v1'?replayVisual(body,nav,geometry,loadDepthGeometry()):body.schema==='fire-episode-candidates-v1'?replayCandidates(body,nav,geometry):(body.schema==='fire-episode-v2'?replay:replayThermal)(body,nav);
         body.replayComparison=compareReplayState(restored.state(),body.final);
         const expectedPolicy=comparison?.policyByRun?.[run]??(hybridRun?'H_hybrid':localRun?run.slice(4).split('-')[0]:run?.at(-1));
-        if(comparison&&((!runGateway&&!localRun)||body.modelRun?.comparisonRun!==run||body.modelRun?.experimentGroup!==expectedPolicy))throw Error('comparison save mismatch');
+        const savedExperimentGroup=body.modelRun?.experimentGroup;
+        const cloudPolicyRecord=run?.endsWith('-C')&&savedExperimentGroup==='cloud';
+        if(comparison&&((!runGateway&&!localRun)||body.modelRun?.comparisonRun!==run||
+          savedExperimentGroup!==expectedPolicy&&!cloudPolicyRecord))throw Error('comparison save mismatch');
         if(localRun&&(body.modelRun?.cloudCallCount!==0||body.modelRun?.calls.some(c=>!c.local&&!c.error||c.local?.upgraded)))throw Error('unexpected remote inference in local comparison');
         const runDir=runGateway||localRun?path.join(comparison.directory,'runs',run):path.join(out,'runs',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
         fs.mkdirSync(runDir,{recursive:!runGateway&&!localRun});fs.mkdirSync(path.join(runDir,'source'),{recursive:true});
