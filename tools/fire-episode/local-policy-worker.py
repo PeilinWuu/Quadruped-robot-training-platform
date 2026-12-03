@@ -5,8 +5,8 @@ import torch
 from torch import nn
 
 class GRU(nn.Module):
- def __init__(self,n):
-  super().__init__();self.gru=nn.GRU(n,64,batch_first=True);self.head=nn.Sequential(nn.Linear(64,48),nn.ReLU(),nn.Linear(48,12))
+ def __init__(self,n,actions=12):
+  super().__init__();self.gru=nn.GRU(n,64,batch_first=True);self.head=nn.Sequential(nn.Linear(64,48),nn.ReLU(),nn.Linear(48,actions))
  def forward(self,x):return self.head(self.gru(x)[0][:,-1])
 class MLP(nn.Module):
  def __init__(self,n):
@@ -14,7 +14,7 @@ class MLP(nn.Module):
  def forward(self,x):return self.net(x)
 path=pathlib.Path(sys.argv[1]);variant=sys.argv[2];meta=json.loads(path.with_suffix('.json').read_text(encoding='utf-8'));device=torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 variant='mlp_ledger' if variant=='mlp_no_history' else variant
-model=(MLP(meta['inputWidth']) if variant in ('mlp_ledger','mlp_reactive') else GRU(meta['inputWidth'])).to(device);model.load_state_dict(torch.load(path,map_location=device,weights_only=True));model.eval()
+model=(MLP(meta['inputWidth']) if variant in ('mlp_ledger','mlp_reactive') else GRU(meta['inputWidth'],len(meta['actions']))).to(device);model.load_state_dict(torch.load(path,map_location=device,weights_only=True));model.eval()
 print(json.dumps({'ready':True,'variant':variant,'device':str(device),'inputWidth':meta['inputWidth']}),flush=True)
 for line in sys.stdin:
  try:

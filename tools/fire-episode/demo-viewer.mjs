@@ -18,7 +18,8 @@ import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
 import {FEATURE_NAMES,actionIndex,extractPublicFeatures,extractReactiveFeatures,extractYoloFeatures,legalMask,maskAndDecodeAction,removeTemporalFeatures} from './policy-training/features.mjs';
 import {demonstrate} from './policy-training/public-demonstrator.mjs';
-import {selectLegalPrediction,choosePolicyReply,LOCAL_MODES} from './local-policy-protocol.mjs';
+import {selectLegalPrediction,choosePolicyReply,LOCAL_MODES,GC_MODES,TV_SLOT_ACTIONS} from './local-policy-protocol.mjs';
+import {GC_ACTIONS,GC_FEATURE_NAMES,decodeGcAction,extractGoalConditionedFeatures} from './policy-training/gc-features.mjs';
 import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,thermalPixels,fixedRgbChanges,candidateVerificationStatus} from './candidate-executor.mjs';
 import {createVolume} from './volume.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
@@ -485,16 +486,23 @@ function beginModelRequest(input,indices){
    try{
     if(!(episode instanceof CandidateEpisode)||isVisual())throw Error('本地策略仅支持动态候选导航');
     const variant=LOCAL_MODES[selectedPolicy];
-    const vision=variant==='gru_pixel_yolo'?await inferPublicVision(packets):[];
-    const previous=localFeatureSequence.at(-1)?.slice(0,FEATURE_WIDTH);
-    const vector=extractPublicFeatures(localInput,{previous:{vector:previous}});
+    const goalConditioned=Object.hasOwn(GC_MODES,selectedPolicy)&&selectedPolicy!=='GC_tv_slots';
+    const goal=modelRun?.goalTarget;
+    const vision=variant==='gru_pixel_yolo'||selectedPolicy==='GC_yolo_all'?await inferPublicVision(packets):[];
+    const previous=localFeatureSequence.at(-1)?.slice(0,goalConditioned?GC_FEATURE_NAMES.length:FEATURE_WIDTH);
+    const vector=goalConditioned?extractGoalConditionedFeatures(localInput,goal,{previous:{vector:previous}}):
+     extractPublicFeatures(localInput,{previous:{vector:previous}});
     const yoloVector=vision.length?extractYoloFeatures(vision):[];
     const onlineVector=variant==='mlp_reactive'?extractReactiveFeatures(vector):vector;
     if(!['mlp_ledger','mlp_reactive'].includes(variant))localFeatureSequence.push(onlineVector.concat(yoloVector));
     const sequence=variant==='mlp_ledger'?[removeTemporalFeatures(vector)]:variant==='mlp_reactive'?[onlineVector]:localFeatureSequence;
     const r=await fetch('/fire-demo-api/local-policy-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant,sequence})});
     if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
-    const raw=await r.json(),selected=selectLegalPrediction(raw,localInput,maskAndDecodeAction);
+    const raw=await r.json();
+    const decode=goalConditioned?(index,input)=>decodeGcAction(index,input,goal):
+     selectedPolicy==='GC_tv_slots'?(index,input)=>TV_SLOT_ACTIONS.includes(index)?maskAndDecodeAction(index,input):null:
+     maskAndDecodeAction;
+    const selected=selectLegalPrediction(raw,localInput,decode,goalConditioned?{actions:GC_ACTIONS,unresolved:7}:undefined);
     const metadata=localPolicyInfo?.variants?.find(v=>v.variant===variant),suppression=localInput.history.filter(row=>
      ['suppress','suppressAndVerify'].includes(row.action?.type)&&(row.result?.used>0||(row.result?.steps??[]).some(step=>step.action?.type==='suppress'&&(step.result?.used??0)>0))).at(-1);
     const escalatedTargets=modelRun?.hybridEscalatedTargets??[];
@@ -511,7 +519,8 @@ function beginModelRequest(input,indices){
      hybridThreshold:metadata?.hybridThreshold??null,hybridMarginThreshold:metadata?.hybridMarginThreshold??null,
      upgraded:gate.upgraded,escalationReason:gate.reason,hybridEscalationCount:modelRun?.hybridEscalationCount??0,
      probabilities:selected.probabilities,rawActionIndex:selected.rawActionIndex,
-     actionIndex:selected.actionIndex,inferenceMs:selected.inferenceMs,yoloInferenceMs:vision.reduce((n,r)=>n+r.inferenceMs,0)};
+     actionIndex:selected.actionIndex,inferenceMs:selected.inferenceMs,yoloInferenceMs:vision.reduce((n,r)=>n+r.inferenceMs,0),
+     ...(goalConditioned?{publicGoalFeatures:vector}:{})};
     reply=gate.upgraded?{...gate.remote,local}:{ok:true,action:selected.action,callId:null,latencyMs:selected.inferenceMs,usage:null,local};
    }catch(e){reply={ok:false,callId:null,latencyMs:null,error:e.message};}
    finally{modelRequestInFlight=false;if(!episode.pending)advancing=false;sync();}
@@ -591,7 +600,16 @@ async function modelBaseline(){
  if(comparison)info.maxCallsPerEpisode=Math.min(info.maxCallsPerEpisode,comparison.maxCalls);
  modelRun={...info,cloudCallCount:0,localPredictionCount:0,hybridEscalationCount:0,hybridEscalatedTargets:[],experimentGroup:comparison?.localMode??comparison?.policyMode??(comparison||episode instanceof CandidateEpisode&&!isVisual()?candidateGroup:null),comparisonRun:comparison?.run??null,
   injectedDelaySeconds:comparison?.delaySeconds??null,startedAt:new Date().toISOString(),calls:[],stopReason:null,infrastructureFailure:false};
- $('model-status').textContent=localMode?`${info.model} · 本地推理`:`${info.model} · 仅服务端持有凭据 · 正在采集图像`;await observe();let prefetchedDecision=null;
+ $('model-status').textContent=localMode?`${info.model} · 本地推理`:`${info.model} · 仅服务端持有凭据 · 正在采集图像`;
+ await observe();
+ if(Object.hasOwn(GC_MODES,selectedPolicy)){
+  // Stage 3A uses the scene's public monitoring task so its report still
+  // has exactly the same scope as the common report supervisor and scorer.
+  const goal=comparison?.goalTarget??initialTarget;
+  if(!goal||goal!==initialTarget)throw Error('Stage 3A goal must match the public monitoring task');
+  modelRun.goalTarget=goal;
+ }
+ let prefetchedDecision=null;
  while(!episode.done){
   await waitForOperator();
   if(stopRequested&&prefetchedDecision){
@@ -678,10 +696,10 @@ async function runComparison(options){
  if(busy||!loaded||!serviceAvailable)throw Error('comparison renderer unavailable');
  const group=options.run.slice(4),caseId=options.caseId??options.run.slice(0,3),caseRow=CASES.find(row=>row.id===caseId);
  const reserved=options.split==='reserved';
- const validRun=options.run.startsWith(caseId+'-')&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6])-(?:[ABC]|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid)$/.test(options.run);
+ const validRun=options.run.startsWith(caseId+'-')&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6])-(?:[ABC]|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
  const validSplit=caseRow?.split===(reserved?'reserved':'development');
  const policyMode=options.policyMode??options.localMode??'cloud';
- if(!validRun||!validSplit||policyMode!=='cloud'&&(!LOCAL_MODES[policyMode]||policyMode!==group.replace(/-r[1-3]$/,''))||
+ if(!validRun||!validSplit||reserved&&Object.hasOwn(GC_MODES,policyMode)||policyMode!=='cloud'&&(!Object.hasOwn(LOCAL_MODES,policyMode)||policyMode!==group.replace(/-r[1-3]$/,''))||
   policyMode==='cloud'&&!['A','B','C'].includes(group)||
   !Number.isInteger(options.maxCalls)||options.maxCalls<1||options.maxCalls>36||
   options.delaySeconds!=null&&(!Number.isInteger(options.delaySeconds)||options.delaySeconds<1||options.delaySeconds>60))throw Error('invalid comparison options');

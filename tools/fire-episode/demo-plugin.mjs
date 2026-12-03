@@ -12,14 +12,15 @@ import {Navigation,replay} from './episode-v2.mjs';
 import {compareReplayState} from './thermal-lab-server.mjs';
 import {replayThermal} from './episode-v3-thermal.mjs';
 import {LocalVisionWorker} from './local-perception.mjs';
-import {LocalPolicyWorker,POLICY_VARIANTS} from './local-policy.mjs';
+import {LocalPolicyWorker,ALL_POLICY_VARIANTS} from './local-policy.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url)),dir=path.join(root,'tools/fire-episode');
 const out=path.join(root,'outputs/fire_app_demo');
 const sourceNames=['candidate-planner.mjs','candidate-episode.mjs','candidate-protocol.mjs','candidate-policy.mjs','candidate-gateway.mjs','candidate-prompt.txt','candidate-atomic-prompt.txt','candidate-executor.mjs','survey-executor.mjs','prepare_candidates.py','demo-viewer.mjs','demo-orbit.mjs','demo.html','demo.css','demo-plugin.mjs','episode-v1.mjs','episode-v2.mjs',
   'episode-v3-thermal.mjs','protocol.mjs','suite.mjs','suite-manifest.json','policy-v2.mjs','observer.mjs','observer.css',
   'volume.mjs','stove-anomaly.mjs','model-gateway.mjs','model-prompt.txt','model-config.json'];
 sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy-worker.py','policy-training/features.mjs','policy-training/feature-schema.json','policy-training/public-demonstrator.mjs','local-task-runtime.mjs','visual-geometry.mjs','visual-episode.mjs','visual-protocol.mjs','visual-gateway.mjs','visual-prompt.txt','prepare_visual_geometry.py',
-  'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs');
+  'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
+  'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 let depthGeometryCache;
 function loadDepthGeometry(){
  if(!depthGeometryCache){const bytes=fs.readFileSync(path.join(out,'visual-geometry.bin')),meta=JSON.parse(fs.readFileSync(path.join(out,'visual-geometry.json')));if(hash(bytes)!==meta.sha256)throw Error('visual geometry checksum mismatch');depthGeometryCache=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),meta);}
@@ -79,7 +80,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       const demoModel=JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')).model;
       for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway.config){modelGateway.config.model=demoModel;if('configSha256'in modelGateway)modelGateway.configSha256=hash(JSON.stringify(modelGateway.config));}
       if(pathname==='/fire-demo-api/local-perception-info'&&req.method==='GET')return send(localVision.info());
-      if(pathname==='/fire-demo-api/local-policy-info'&&req.method==='GET')return send({variants:POLICY_VARIANTS.map(variant=>localPolicy.info(variant))});
+      if(pathname==='/fire-demo-api/local-policy-info'&&req.method==='GET')return send({variants:ALL_POLICY_VARIANTS.map(variant=>localPolicy.info(variant))});
       const batch=params.get('batch');
       const trainingRoot=()=>{if(!offline||!/^[a-z0-9][a-z0-9-]{0,59}$/.test(batch??''))throw Error('offline collection batch required');return path.join(out,'policy_training',batch);};
       if(pathname==='/fire-demo-api/policy-training-plan'&&req.method==='GET'){
@@ -104,7 +105,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
           sensorId:body.sensorId,source:'actual-local-model-inference',...result});
       }
       if(pathname==='/fire-demo-api/local-policy-decide'){
-        if(!body||!POLICY_VARIANTS.includes(body.variant)||!Array.isArray(body.sequence)||!body.sequence.length||body.sequence.length>256||body.sequence.some(row=>!Array.isArray(row)||row.length>512||row.some(x=>!Number.isFinite(x))))throw Error('invalid local policy request');
+        if(!body||!ALL_POLICY_VARIANTS.includes(body.variant)||!Array.isArray(body.sequence)||!body.sequence.length||body.sequence.length>256||body.sequence.some(row=>!Array.isArray(row)||row.length>512||row.some(x=>!Number.isFinite(x))))throw Error('invalid local policy request');
         return send(await localPolicy.infer(body.variant,body.sequence));
       }
       if(pathname==='/fire-demo-api/policy-training-save'){

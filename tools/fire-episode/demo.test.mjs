@@ -82,7 +82,10 @@ test('local perception endpoint exposes actual runtime availability and validate
 
 test('local policy endpoints expose variants, accept bounded numeric public sequences, and reject malformed inputs',async()=>{
  let calls=0;const localPolicy={info:variant=>({available:true,variant}),infer:async(variant,sequence)=>{calls++;assert.equal(variant,'gru_pixel');assert.deepEqual(sequence,[[0,1]]);return {variant,probabilities:Array(11).fill(1/11),inferenceMs:2,device:'cpu'};},close(){}};
- const middleware=demoMiddleware({gateway:{},localPolicy});const info=await request(middleware,'/fire-demo-api/local-policy-info');assert.equal(info.status,200);assert.equal(JSON.parse(info.body).variants.length,4);
+ const middleware=demoMiddleware({gateway:{},localPolicy});const info=await request(middleware,'/fire-demo-api/local-policy-info');assert.equal(info.status,200);
+ assert.deepEqual(JSON.parse(info.body).variants.map(({variant})=>variant),[
+  'gru_pixel','gru_pixel_yolo','mlp_ledger','mlp_reactive','gc_gru_all','gc_gru_tv_only','gc_gru_stove_only','gc_gru_yolo_all','gc_reference_tv_slots',
+ ]);
  const result=await request(middleware,'/fire-demo-api/local-policy-decide',{variant:'gru_pixel',sequence:[[0,1]]});assert.equal(result.status,200);assert.equal(JSON.parse(result.body).variant,'gru_pixel');
  for(const body of [{variant:'unknown',sequence:[[0]]},{variant:'gru_pixel',sequence:[[Infinity]]},{variant:'gru_pixel',sequence:[]}])assert.equal((await request(middleware,'/fire-demo-api/local-policy-decide',body)).status,400);
  assert.equal(calls,1);

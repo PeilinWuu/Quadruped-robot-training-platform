@@ -10,6 +10,7 @@ import {fireDemoPlugin} from './demo-plugin.mjs';
 import {requireCredential} from './probe-perception.mjs';
 import {CASES,DEVELOPMENT} from './suite.mjs';
 import {checkpointDirectory,LocalPolicyWorker,POLICY_VARIANTS} from './local-policy.mjs';
+import {GC_MODES} from './local-policy-protocol.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const core=['D01','D02','D04','D09','D10','D11'];
@@ -20,28 +21,37 @@ const {values:args}=parseArgs({options:{
  'playwright-module':{type:'string'},'resume-dir':{type:'string'},channel:{type:'string',default:'msedge'},port:{type:'string',default:'4173'},
 }});
 const hybrid=args.mode==='hybrid',full=args.mode==='full',real=args.mode==='real'||hybrid||full;
-const local=args.mode==='local',policyMode=local||hybrid||full,repeats=Number(args.repeats),split=args.split;
+const gc=args.mode==='gc',local=args.mode==='local'||gc,policyMode=local||hybrid||full,repeats=Number(args.repeats),split=args.split;
 const casePool=split==='development'?DEVELOPMENT:split==='reserved'?CASES.filter(row=>row.split==='reserved'):[];
 const caseIds=args.cases==='all'?casePool.map(c=>c.id):args.cases.split(',');
 const groups=args.groups.split(',');
 const localGroups=['L_reactive','L_mlp','L_gru','L_yolo'];
 const fullGroups=[...localGroups,...(split==='reserved'?['C']:[]),'H_hybrid'];
+if(local) localGroups.push(...Object.keys(GC_MODES));
+const gcGroups=['GC_tv_only','GC_tv_slots','GC_stove_only','GC_all'];
 const maxCalls=Number(args['max-calls']??(policyMode?36:8)),delaySeconds=real||local?null:Number(args.delay),jobs=Number(args.jobs??(real||local?1:2)),port=Number(args.port);
 const limit=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
-const validMode=['injected','real','local','hybrid','full'].includes(args.mode);
-const allowedGroups=local?localGroups:hybrid?['H_hybrid']:full?fullGroups:['A','B','C'];
+const validMode=['injected','real','local','hybrid','full','gc'].includes(args.mode);
+const allowedGroups=gc?gcGroups:local?localGroups:hybrid?['H_hybrid']:full?fullGroups:['A','B','C'];
 const expectedGroups=full?groups.length===fullGroups.length&&fullGroups.every(group=>groups.includes(group)):true;
 if(!validMode||!['development','reserved'].includes(split)||!casePool.length||caseIds.some(id=>!casePool.some(c=>c.id===id))||
  groups.some(group=>!allowedGroups.includes(group))||!expectedGroups||
  new Set(groups).size!==groups.length||new Set(caseIds).size!==caseIds.length||
  split==='reserved'&&(args.mode!=='full'||args.cases!=='all'||jobs!==1||repeats!==1||maxCalls!==36)||
  split==='development'&&args.mode==='full'&&args.cases!=='all'||
+ gc&&(args.cases!=='all'||repeats!==1||maxCalls!==36||gcGroups.some(group=>!groups.includes(group)))||
  !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||
  !real&&!local&&!limit(delaySeconds,1,60)||!limit(repeats,1,3)||!policyMode&&repeats!==1)
  throw Error('invalid comparison parameters');
 if(local&&jobs!==1)throw Error('Local GPU comparison requires --jobs 1 for comparable latency');
 if(real&&jobs!==1)throw Error('Real comparison requires --jobs 1 so model calls run serially');
 if(real)requireCredential();
+if(local){
+ const worker=new LocalPolicyWorker();
+ for(const group of groups.filter(group=>Object.hasOwn(GC_MODES,group))){
+  if(!worker.info(GC_MODES[group]).available)throw Error('Stage 3A checkpoint unavailable: '+group);
+ }
+}
 const git=(...values)=>execFileSync('git',values,{cwd:root,encoding:'utf8'}).trim();
 let freezeCommit=null;
 if(split==='reserved'){
@@ -57,14 +67,18 @@ if(split==='reserved'){
  if(process.env.FIRE_POLICY_DIR||process.env.FIRE_VISION_MODEL||POLICY_VARIANTS.some(variant=>!status.info(variant).available))
   throw Error('reserved evaluation requires the frozen default checkpoints');
 }
-const runs=groups.flatMap(group=>caseIds.flatMap(id=>Array.from({length:repeats},(_,n)=>({group,name:`${id}-${group}${repeats>1?`-r${n+1}`:''}` }))));
+const casesFor=group=>!gc||group==='GC_all'?caseIds:caseIds.filter(id=>
+ group==='GC_stove_only'?id<'D10':id>='D10');
+const runs=groups.flatMap(group=>casesFor(group).flatMap(id=>Array.from({length:repeats},(_,n)=>({group,name:`${id}-${group}${repeats>1?`-r${n+1}`:''}` }))));
 const runNames=policyMode?runs.map(run=>run.name):caseIds.flatMap(id=>groups.map(group=>`${id}-${group}`));
 const localRuns=policyMode?runs.filter(run=>localGroups.includes(run.group)).map(run=>run.name):[];
 const hybridRuns=runNames.filter(name=>name.endsWith('-H_hybrid'));
 const policyByRun=Object.fromEntries(runNames.map(name=>[name,name.endsWith('-H_hybrid')?'H_hybrid':localGroups.find(group=>name.includes('-'+group))??name.slice(name.lastIndexOf('-')+1)]));
 const maxCallsByRun=Object.fromEntries(runNames.map(name=>[name,hybridRuns.includes(name)?2:full&&name.endsWith('-C')?8:maxCalls]));
 const providerCallBudget=runNames.filter(name=>!localRuns.includes(name)).reduce((n,name)=>n+maxCallsByRun[name],0);
-const directory=args['resume-dir']?resolve(args['resume-dir']):join(root,'outputs/fire_app_demo/comparisons',new Date().toISOString().replace(/[:.]/g,'-')+'-'+args.mode+'-'+randomUUID().slice(0,8));
+const directory=args['resume-dir']?resolve(args['resume-dir']):join(root,
+ gc?'outputs/fire_app_demo/policy_training/gc_stage3a/comparisons':'outputs/fire_app_demo/comparisons',
+ new Date().toISOString().replace(/[:.]/g,'-')+'-'+args.mode+'-'+randomUUID().slice(0,8));
 mkdirSync(join(directory,'runs'),{recursive:true});
 const results=new Map();
 const read=path=>JSON.parse(readFileSync(path,'utf8'));
@@ -117,10 +131,12 @@ function record(name){
   return file;
  });
  if(!real&&traces.length)throw Error('unexpected provider trace in delay injection');
+ const stage3=Object.hasOwn(GC_MODES,log.modelRun.experimentGroup);
  return {caseId:log.suite.caseId,group:policyByRun[name]??log.modelRun.experimentGroup,model:log.modelRun.model,outcome,
+  ...(stage3?{goalTarget:log.modelRun.goalTarget,localPredictionCount:log.modelRun.localPredictionCount}:{}),
   callMetrics:measured,
   modelDecisions:calls.map(c=>({captureTick:c.captureTick,responseTick:c.responseTick,action:c.action,latencyMs:c.latencyMs,
-   discardReason:c.discardReason,error:c.error})),
+   discardReason:c.discardReason,error:c.error,...(stage3?{local:c.local}:{} )})),
   executionReceipts:log.policySteps.map(s=>({executionTick:s.executionTick,action:s.action,result:s.result?.reason})),
   metrics:{modelCalls:traces.length,proposals:calls.length,tokens:calls.filter(c=>Number.isFinite(c.usage?.total_tokens)).reduce((n,c)=>n+c.usage.total_tokens,0),
    callsWithReportedTokens:calls.filter(c=>Number.isFinite(c.usage?.total_tokens)).length,
@@ -141,7 +157,7 @@ function summarize(){
   const reasons={};
   for(const r of completed)for(const reason of r.failureReasons)reasons[reason]=(reasons[reason]??0)+1;
   const rate=key=>n?count(key)/n:null;
-  return {group,completed:n,planned:caseIds.length,successRate:rate('success'),truthControlledRate:rate('truthControlled'),
+  return {group,completed:n,planned:casesFor(group).length,successRate:rate('success'),truthControlledRate:rate('truthControlled'),
    verifiedRate:rate('verified'),normalVerifiedRate:rate('normalVerified'),falseClearance:count('falseClearance'),
    misappliedResource:round(completed.reduce((t,r)=>t+r.outcome.misappliedResource,0),4),
    meanModelCalls:avg('modelCalls'),meanProposals:avg('proposals'),totalTokens:sum('tokens'),callsWithReportedTokens:sum('callsWithReportedTokens'),

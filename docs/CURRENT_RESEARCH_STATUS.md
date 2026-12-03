@@ -1,6 +1,26 @@
 # 当前研究状态与下一步
 
-更新：2026-12-02。当前研究规划入口；后续在本文维护进度，不按每次调整新增一套计划。
+更新：2026-12-03。当前研究规划入口。
+
+**2026-12-03 第三阶段 Stage 3A：GC-GRU 跨物体闭环**
+
+GC-GRU 接收公开指定目标，以相对距离与方位、可达候选、公开历史回执和同步像素统计决策。八个动作通过公开候选绑定目标，再进入共用的 `LocalTaskRuntime` 和 `reviewCandidateReport`。特征测试覆盖房间整体平移、旋转和目标从 `tv` 改名为 `sofa`，变换前后的向量逐元素相同。网页工作台的「策略执行」菜单提供双目标、仅电视、仅灶台和双目标 YOLO 四个版本。
+
+从批准的 170 个训练及 49 个验证回合重导数据。电视子集有 81 个训练及 30 个验证回合，灶台子集有 89 个训练及 19 个验证回合。两组在训练和温度校准中均没有另一物体样本。五个新 checkpoint、训练合同和哈希位于 `tools/fire-episode/policy-training/gc-checkpoints/`。YOLO 版本已训练，本批闭环结果使用像素版本。
+
+| 方法与测试范围 | 通过 | 可解通过 | 误报完成 | 误用资源 | 平均提议 |
+|---|---:|---:|---:|---:|---:|
+| 仅电视 GC → 灶台 D10–D12 | 3/3 | 3/3 | 0/3 | 0 | 6.33 |
+| 仅电视固定槽位 → 灶台 D10–D12 | 1/3 | 1/3 | 0/3 | 0 | 8.67 |
+| 仅灶台 GC → 电视 D01–D09 | 8/9 | 8/8 | 0/9 | 0 | 6.22 |
+| 双目标 GC → D01–D12 | 11/12 | 11/11 | 0/12 | 0 | 5.25 |
+| 冻结 L_gru → D01–D12（第二阶段归档） | 10/12 | 10/11 | 0/12 | 0 | 5.92 |
+
+电视固定槽位通过了可用通用动作报告正常的 D10。D11 和 D12 的固定槽位对照在等待后报告未确认。仅电视 GC 在这两局都先提出过一次正常报告，经公开 RGB 异常护栏拦截后分别处置一次和两次，并通过复核。仅灶台 GC 在 D09 正确报告电视正常。其唯一未通过的条件是不可灭的 D03，消耗 17 单位后主动报告未确认。双目标 GC 在 D03 消耗 10 单位后报告未确认，并补过冻结 L_gru 超时的 D06。
+
+27 局使用 RTX 4060 和单路 Chromium PlayCanvas WebGL，云端调用、tokens 和 Chromium 原子回放最大误差均为 0。结果只覆盖同一模拟布局的两类物体和开发条件。报告中的核验就绪特征对两类目标使用相同的公开证据规则，实际报告仍经过原复核器。共享复核器、外观和公开候选几何仍可能带有物体相关信息。逐局结果、提议拦截、数据审计和权重见 [Stage 3A 报告](../outputs/fire_app_demo/policy_training/gc_stage3a/cross-target-report.md)及[结构化结果](../outputs/fire_app_demo/policy_training/gc_stage3a/cross-target-report.json)。
+
+重现实验依次运行 `node tools/fire-episode/policy-training/build-gc-dataset.mjs`、使用 CUDA Python 执行 `tools/fire-episode/policy-training/train-gc.py`，以及 `node tools/fire-episode/compare-candidate-modes.mjs --mode gc --jobs 1 --groups GC_tv_only,GC_tv_slots,GC_stove_only,GC_all --cases all`。将末步输出的批次目录传给 `tools/fire-episode/policy-training/summarize-gc.mjs` 生成报告。
 
 **2026-12-02 第二阶段 Step 2A：随机过程监督与本地高层策略**
 

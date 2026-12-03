@@ -1,0 +1,57 @@
+{
+  "schema": "fire-gc-model-v1",
+  "variant": "gc_gru_yolo_all",
+  "architecture": "GRU(64) + ReLU MLP head(48)",
+  "inputWidth": 64,
+  "actions": [
+    "SURVEY_GOAL",
+    "MOVE_OBSERVE_GOAL",
+    "SUPPRESS_VERIFY_GOAL",
+    "WAIT_6",
+    "WAIT_12",
+    "REPORT_NORMAL",
+    "REPORT_CONTROLLED",
+    "REPORT_UNRESOLVED"
+  ],
+  "featureSchema": "public-fire-goal-features-v1",
+  "featureSchemaSha256": "dfcbef7db090f1f25bf5c15ca1e7aec2dff1300b882a428b78f8e6b334cd9eb3",
+  "datasetManifestSha256": "8139e07b8af96255ceef5b56e0e41448318892016b3448557a03e4eb75bc7430",
+  "scope": "all",
+  "counts": {
+    "train": {
+      "episodes": 170,
+      "decisions": 800,
+      "byTarget": {
+        "tv": {
+          "episodes": 81,
+          "decisions": 375
+        },
+        "stove": {
+          "episodes": 89,
+          "decisions": 425
+        }
+      }
+    },
+    "val": {
+      "episodes": 49,
+      "decisions": 205,
+      "byTarget": {
+        "tv": {
+          "episodes": 30,
+          "decisions": 101
+        },
+        "stove": {
+          "episodes": 19,
+          "decisions": 104
+        }
+      }
+    }
+  },
+  "bestEpoch": 67,
+  "epochs": 80,
+  "seed": 20261203,
+  "device": "cuda",
+  "valAccuracy": 0.9804878234863281,
+  "temperature": 1.1774533987045288,
+  "weightsSha256": "ab5181dc837c380e5a054bf0c17deaa8aa91edb8fe6883961834055f7bb7b8b4"
+}

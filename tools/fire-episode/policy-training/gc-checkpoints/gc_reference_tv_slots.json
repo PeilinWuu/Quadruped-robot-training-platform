@@ -1,0 +1,71 @@
+{
+  "schema": "fire-gc-model-v1",
+  "variant": "gc_reference_tv_slots",
+  "architecture": "GRU(64) + ReLU MLP head(48)",
+  "inputWidth": 71,
+  "actions": [
+    "survey:tv",
+    "survey:stove",
+    "moveTo:tv",
+    "moveTo:stove",
+    "suppressAndVerify:tv",
+    "suppressAndVerify:stove",
+    "wait:6",
+    "wait:12",
+    "report:normal",
+    "report:controlled",
+    "report:unresolved",
+    "survey:tv+stove"
+  ],
+  "featureSchema": "public-fire-policy-features-v3",
+  "featureSchemaSha256": "30a71dcf4541d428917ebe842078605af70bac5e1c28d7383a156c3122240cca",
+  "datasetManifestSha256": "f03b64f5ae573b11d1624e8a5a731a88514424a1232baf4b9b5baa5c6d6d9026",
+  "scope": "tv_only",
+  "counts": {
+    "train": {
+      "episodes": 81,
+      "decisions": 375,
+      "byTarget": {
+        "tv": {
+          "episodes": 81,
+          "decisions": 375
+        },
+        "stove": {
+          "episodes": 0,
+          "decisions": 0
+        }
+      }
+    },
+    "val": {
+      "episodes": 30,
+      "decisions": 101,
+      "byTarget": {
+        "tv": {
+          "episodes": 30,
+          "decisions": 101
+        },
+        "stove": {
+          "episodes": 0,
+          "decisions": 0
+        }
+      }
+    }
+  },
+  "bestEpoch": 77,
+  "epochs": 80,
+  "seed": 20261203,
+  "device": "cuda",
+  "valAccuracy": 0.9801980257034302,
+  "temperature": 0.5707842707633972,
+  "weightsSha256": "faf86b5c820ddfee465ba42ce47343426dbeeec45054bd837d0387660b93232c",
+  "supportedActionIndices": [
+    0,
+    2,
+    4,
+    6,
+    7,
+    8,
+    9,
+    10
+  ]
+}

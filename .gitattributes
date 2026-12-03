@@ -46,3 +46,7 @@
 /tools/fire-episode/model-gateway.mjs text eol=crlf
 /tools/fire-episode/model-prompt.txt text eol=lf
 /tools/fire-episode/model-config.json text eol=lf
+/tools/fire-episode/local-policy-worker.py text eol=crlf
+/tools/fire-episode/policy-training/feature-schema.json text eol=lf
+/tools/fire-episode/policy-training/gc-features.mjs text eol=lf
+/tools/fire-episode/policy-training/gc-schema.json text eol=lf

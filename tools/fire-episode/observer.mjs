@@ -13,7 +13,7 @@ export function createObserver(){
   if(r?.error)$('turn-meta').textContent+=' · 请求失败：'+r.error;
   for(const p of t.input.packets){const prefix=prefixes[p.sensorId],img=$(prefix+'-image');if(p.valid)img.src=p.image;else img.removeAttribute('src');$(prefix+'-caption').textContent=`${names[p.sensorId]} · ${p.valid?'t='+p.simTime.toFixed(2)+' s':'缺帧，无图片'}`;}
   const p=t.input.proprioception;$('input-summary').textContent=`有效图像 ${t.input.packets.filter(p=>p.valid).length}/3\n位置 (${p.robot.map(v=>v.toFixed(2)).join(', ')}) m · 资源 ${p.resources.toFixed(1)}\n公开历史 ${t.input.history.length} 条 · 图像年龄 ${t.input.packets.map(p=>p.ageSeconds.toFixed(2)).join(' / ')} s\n不含隐藏源状态、效率或评分`;
-  const q=t.inspection;$('system-prompt').textContent=q?.systemPrompt??'等待本地服务核对请求';$('input-json').textContent=q?pretty(JSON.parse(q.metadataText)):'等待本地服务核对请求';
+  const q=t.inspection;$('system-prompt').textContent=q?.systemPrompt??'等待模型响应后回填核对详情';$('input-json').textContent=q?pretty(JSON.parse(q.metadataText)):'等待模型响应后回填核对详情';
   $('request-meta').textContent=q?pretty({model:q.model,parameters:q.parameters,requestSha256:q.requestSha256,attachments:q.attachments}):'尚无请求';
   $('model-output').textContent=r?.outputText??(r?.error?`请求失败：${r.error}`:t.preview?'仅预览输入，未调用模型':'等待模型响应');
   $('execution-output').textContent=t.execution?pretty(t.execution):t.preview?'仅预览，未执行动作':r?.ok?'已返回动作，等待执行':'尚未执行';
