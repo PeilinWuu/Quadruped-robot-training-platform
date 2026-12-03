@@ -1,0 +1,24 @@
+
+{
+  "gpt-6.1-sol": {
+    "model": "gpt-6.1-sol"
+  },
+  "qwen3.7-plus": {
+    "model": "qwen3.7-plus",
+    "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "credentialProvider": "dashscope",
+    "enableThinking": false,
+    "maxTokens": 256,
+    "omitStore": true,
+    "reasoningEffort": null
+  },
+  "qwen3.8-flash": {
+    "model": "qwen3.8-flash",
+    "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "credentialProvider": "dashscope",
+    "enableThinking": false,
+    "maxTokens": 256,
+    "omitStore": true,
+    "reasoningEffort": null
+  }
+}

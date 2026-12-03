@@ -41,7 +41,16 @@ export function requestBody(input,config,prompt,{historyDetail='high'}={}){
  for(const view of metadata.recentViews??[])for(const p of view.packets)register(p,`history-${view.tick}`);
  const content=[{type:'text',text:JSON.stringify(metadata)}];
  for(const p of images)content.push({type:'text',text:`Attachment: ${p.group} · ${p.sensorId}; capture tick ${p.tick}`},{type:'image_url',image_url:{url:p.image,detail:p.group==='current'?'high':historyDetail}});
- return {model:config.model,messages:[{role:'system',content:prompt},{role:'user',content}],stream:false,store:false,reasoning_effort:config.reasoningEffort,max_completion_tokens:config.maxCompletionTokens,response_format:{type:'json_object'}};
+ return {model:config.model,messages:[{role:'system',content:prompt},{role:'user',content}],stream:false,
+  ...(config.omitStore===true?{}:{store:false}),
+  ...(config.reasoningEffort==null?{}:{reasoning_effort:config.reasoningEffort}),
+  ...(config.maxTokens==null?{max_completion_tokens:config.maxCompletionTokens}:{max_tokens:config.maxTokens}),
+  ...(config.enableThinking===false?{enable_thinking:false}:{}),
+  response_format:{type:'json_object'}};
+}
+export function requestParameters(request){
+ const fields=['reasoning_effort','max_completion_tokens','max_tokens','enable_thinking','response_format','stream','store'];
+ return Object.fromEntries(fields.filter(field=>Object.hasOwn(request,field)).map(field=>[field,request[field]]));
 }
 export function parseAction(body){
  const choice=body.choices?.[0];assert(choice&&choice.finish_reason==='stop','incomplete model response');
@@ -55,10 +64,12 @@ export class ModelGateway{
   this.config=config??JSON.parse(readFileSync(join(directory,'model-config.json'),'utf8'));
   this.prompt=prompt??readFileSync(join(directory,'model-prompt.txt'),'utf8');this.promptSha256=hash(this.prompt);this.configSha256=hash(JSON.stringify(this.config));
   const url=new URL(this.config.baseUrl);assert(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash,'HTTPS base URL required');
+  if(this.config.credentialProvider==='dashscope')assert(url.origin==='https://dashscope.aliyuncs.com'&&
+   url.pathname.replace(/\/$/,'')==='/compatible-mode/v1','DashScope credential destination mismatch');
   this.endpoint=url.href.replace(/\/$/,'').replace(/\/v1$/,'')+'/v1/chat/completions';
   this.apiKey=apiKey??null;this.fetchImpl=fetchImpl;this.traceDirectory=traceDirectory??join(root,'outputs/fire_episode_v2/model_calls');this.calls=0;this.active=false;
  }
- credential(){if(!this.apiKey){try{this.apiKey=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(directory,'model-credential.ps1'),'-Mode','Get'],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}).trim();}catch{throw Error('Cannot load current-user Windows model credential');}}assert(this.apiKey,'model credential missing');return this.apiKey;}
+ credential(){if(!this.apiKey){try{this.apiKey=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(directory,'model-credential.ps1'),'-Mode','Get','-Provider',this.config.credentialProvider??'default'],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}).trim();}catch{throw Error('Cannot load current-user Windows model credential');}}assert(this.apiKey,'model credential missing');return this.apiKey;}
  info(){return {model:this.config.model,baseUrl:this.config.baseUrl,apiStyle:this.config.apiStyle,promptSha256:this.promptSha256,configSha256:this.configSha256,maxCallsPerEpisode:this.config.maxCallsPerEpisode,sessionCalls:this.calls,maxCallsPerServerSession:this.config.maxCallsPerServerSession,latencyMode:this.config.latencyMode};}
  redact(text){return String(text).split(this.apiKey||'__no_key__').join('[REDACTED]').replace(/sk-[a-zA-Z0-9_-]{16,}/g,'[REDACTED]');}
  inspect(raw){
@@ -69,14 +80,14 @@ export class ModelGateway{
   // Mirror the actual request without credentials, image payload duplication, or hidden provider reasoning.
   const images=request.messages[1].content.filter(part=>part.type==='image_url');
   return {requestSha256:hash(JSON.stringify(request)),model:request.model,systemPrompt:request.messages[0].content,
-   metadataText:request.messages[1].content[0].text,parameters:{reasoning_effort:request.reasoning_effort,max_completion_tokens:request.max_completion_tokens,response_format:request.response_format,stream:request.stream,store:request.store},
+   metadataText:request.messages[1].content[0].text,parameters:requestParameters(request),
    attachments:[...input.packets.map(p=>({...p,group:'current'})),...(input.recentViews??[]).flatMap(v=>v.packets.map(p=>({...p,group:`history-${v.tick}`})))].filter(p=>p.valid).map((p,i)=>{const bytes=Buffer.from(p.image.slice(22),'base64');return {group:p.group,sensorId:p.sensorId,tick:p.tick,sha256:hash(bytes),bytes:bytes.length,detail:images[i].image_url.detail};})};
  }
  async decide(raw){
   assert(!this.active,'model request already in progress');assert(this.calls<this.config.maxCallsPerServerSession,'model session request budget exhausted');
   const input=sanitizeInput(raw),request=requestBody(input,this.config,this.prompt),requestJson=JSON.stringify(request);
   const key=this.credential(),callId=randomUUID();this.active=true;this.calls++;const started=Date.now();
-  const trace={schema:'fire-model-call-v1',callId,startedAt:new Date(started).toISOString(),...this.info(),requestSha256:hash(requestJson),requestParameters:{reasoning_effort:request.reasoning_effort,max_completion_tokens:request.max_completion_tokens,response_format:request.response_format,store:false},input:structuredClone(input)};
+  const trace={schema:'fire-model-call-v1',callId,startedAt:new Date(started).toISOString(),...this.info(),requestSha256:hash(requestJson),requestParameters:requestParameters(request),input:structuredClone(input)};
   for(const p of trace.input.packets)if(p.valid){const bytes=Buffer.from(p.image.slice(22),'base64');p.image={sha256:hash(bytes),bytes:bytes.length};}
   let action=null,outputText=null;
   try{

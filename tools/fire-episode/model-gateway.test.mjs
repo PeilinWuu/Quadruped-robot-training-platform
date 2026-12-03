@@ -15,6 +15,23 @@ test('gateway rebuilds public input and binds actual images, excluding hidden la
  assert.ok(!s.includes('hidden'));assert.ok(!s.includes('cues'));assert.equal(body.messages[1].content.filter(p=>p.type==='image_url').length,3);
  assert.equal(body.store,false);
 });
+test('legacy gateway request stays byte-compatible while DashScope gets its OpenAI-compatible options',()=>{
+ const v=sanitizeInput(input());
+ const legacy=requestBody(v,config,'fixed prompt');
+ assert.deepEqual(Object.keys(legacy),['model','messages','stream','store','reasoning_effort','max_completion_tokens','response_format']);
+ assert.deepEqual(legacy,{model:'test',messages:[
+  {role:'system',content:'fixed prompt'},
+  {role:'user',content:legacy.messages[1].content},
+ ],stream:false,store:false,reasoning_effort:'low',max_completion_tokens:1024,response_format:{type:'json_object'}});
+ const dashscope=requestBody(v,{...config,baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  credentialProvider:'dashscope',enableThinking:false,reasoningEffort:null,maxTokens:256,omitStore:true},'fixed prompt');
+ assert.deepEqual(Object.keys(dashscope),['model','messages','stream','max_tokens','enable_thinking','response_format']);
+ assert.equal(dashscope.enable_thinking,false);
+ assert.equal(dashscope.max_tokens,256);
+ assert.equal(Object.hasOwn(dashscope,'reasoning_effort'),false);
+ assert.equal(Object.hasOwn(dashscope,'max_completion_tokens'),false);
+ assert.equal(Object.hasOwn(dashscope,'store'),false);
+});
 test('gateway rejects remote images, future packets, malformed geometry and history',()=>{
  for(const mutate of [v=>v.packets[0].image='https://example.invalid/image.png',v=>v.packets[0].tick=9999,v=>v.packets[0].pose.position=[NaN,0,0],v=>v.history=[{tick:0,action:{type:'suppress',target:'tv',duration:5,truth:1}}]]){const v=input();mutate(v);assert.throws(()=>sanitizeInput(v));}
 });

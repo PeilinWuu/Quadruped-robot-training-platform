@@ -1,8 +1,12 @@
-param([ValidateSet('Set','Get','Status')][string]$Mode='Status')
+param(
+    [ValidateSet('Set','Get','Status')][string]$Mode='Status',
+    [ValidateSet('default','dashscope')][string]$Provider='default'
+)
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
 $credentialDirectory=Join-Path $env:LOCALAPPDATA 'QuadrupedFireResearch'
-$credentialFile=Join-Path $credentialDirectory 'model-key.dpapi'
+$credentialName=if($Provider -eq 'dashscope'){ 'dashscope-key.dpapi' }else{ 'model-key.dpapi' }
+$credentialFile=Join-Path $credentialDirectory $credentialName
 if($Mode -eq 'Status'){ Write-Output (Test-Path -LiteralPath $credentialFile); exit }
 if($Mode -eq 'Set'){
     $secretLine=[Console]::ReadLine()

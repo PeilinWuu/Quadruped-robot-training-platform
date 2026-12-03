@@ -20,8 +20,8 @@ const write=(path,data)=>writeFileSync(path, JSON.stringify(data,null,2));
 const modelConfig=()=>({...read(join(root,'tools/fire-episode/model-config.json')),
  ...read(join(root,'tools/fire-episode/demo-model.json'))});
 
-export function requireCredential(){
- const status=execFileSync('powershell.exe',['-NoProfile','-File',join(root,'tools/fire-episode/model-credential.ps1'),'-Mode','Status'],{encoding:'utf8',windowsHide:true}).trim();
+export function requireCredential(provider='default'){
+ const status=execFileSync('powershell.exe',['-NoProfile','-File',join(root,'tools/fire-episode/model-credential.ps1'),'-Mode','Status','-Provider',provider],{encoding:'utf8',windowsHide:true}).trim();
  if(status!=='True')throw Error('DPAPI credential unavailable. Run powershell.exe -NoProfile -File tools/fire-episode/model-credential.ps1 -Mode Set');
 }
 

@@ -23,7 +23,7 @@ const sourceNames=['candidate-planner.mjs','candidate-episode.mjs','candidate-pr
 sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy-worker.py','policy-training/features.mjs','policy-training/feature-schema.json','policy-training/public-demonstrator.mjs','local-task-runtime.mjs','visual-geometry.mjs','visual-episode.mjs','visual-protocol.mjs','visual-gateway.mjs','visual-prompt.txt','prepare_visual_geometry.py',
   'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
-sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs');
+sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
 let depthGeometryCache;
 function loadDepthGeometry(){
  if(!depthGeometryCache){const bytes=fs.readFileSync(path.join(out,'visual-geometry.bin')),meta=JSON.parse(fs.readFileSync(path.join(out,'visual-geometry.json')));if(hash(bytes)!==meta.sha256)throw Error('visual geometry checksum mismatch');depthGeometryCache=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),meta);}
@@ -41,8 +41,12 @@ function assets(){
   return map;
 }
 export function demoMiddleware({gateway:providedGateway,candidateGateway:providedCandidateGateway,visualGateway:providedVisualGateway,localVision:providedLocalVision,localPolicy:providedLocalPolicy,comparison,offline=process.env.FIRE_DEMO_OFFLINE==='1'}={}) {
+  const providerTable=JSON.parse(fs.readFileSync(path.join(dir,'demo-providers.json'),'utf8'));
+  const providerPath=path.join(out,'stage3c_qwen_sentinel','provider-selection.json');
+  const savedProvider=fs.existsSync(providerPath)?JSON.parse(fs.readFileSync(providerPath,'utf8')).preset:'gpt-6.1-sol';
+  if(!Object.hasOwn(providerTable,savedProvider))throw Error('invalid saved provider');
   const config={...JSON.parse(fs.readFileSync(path.join(dir,'model-config.json'),'utf8')),
-    ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8'))};
+    ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')),...providerTable[savedProvider]};
   const gateway=providedGateway??new ModelGateway({config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'model_calls')});
   const nav=new Navigation(JSON.parse(fs.readFileSync(path.join(root,'outputs/fire_episode_v1/navigation.json'),'utf8')));
   const geometry=JSON.parse(fs.readFileSync(path.join(out,'candidate-geometry.json'),'utf8'));
@@ -70,7 +74,8 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
   function comparisonGateway(run){
     if(!comparison.runs.includes(run))throw Error('invalid comparison run');
     if(!comparisonGateways.has(run))comparisonGateways.set(run,createCandidateGateway(run.split('-')[0],{
-      config:{...config,maxCallsPerServerSession:comparison.maxCallsByRun?.[run]??comparison.maxCalls,
+      config:{...config,...providerTable[comparison.modelPreset??savedProvider],
+       maxCallsPerServerSession:comparison.maxCallsByRun?.[run]??comparison.maxCalls,
        maxCallsPerEpisode:comparison.maxCallsByRun?.[run]??comparison.maxCalls},
       traceDirectory:path.join(comparison.directory,'calls',run)}));
     return comparisonGateways.get(run);
@@ -98,15 +103,26 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       if(pathname==='/fire-demo-api/comparison-scope'&&req.method==='GET')
         return send({reserved:comparison?.split==='reserved'&&comparison.runs.includes(run)});
       // Read the demo-only model override per request so changing it applies without restarting Vite.
-      const demoModel=JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')).model;
-      for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway.config){modelGateway.config.model=demoModel;if('configSha256'in modelGateway)modelGateway.configSha256=hash(JSON.stringify(modelGateway.config));}
+      const providerPath=path.join(out,'stage3c_qwen_sentinel','provider-selection.json');
+      const preset=params.get('modelPreset')??(fs.existsSync(providerPath)?JSON.parse(fs.readFileSync(providerPath,'utf8')).preset:'gpt-6.1-sol');
+      if(!Object.hasOwn(providerTable,preset))throw Error('invalid provider preset');
+      const activeConfig={...JSON.parse(fs.readFileSync(path.join(dir,'model-config.json'),'utf8')),
+        ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')),...providerTable[preset]};
+      for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway.config){
+        for(const key of Object.keys(modelGateway.config))if(!Object.hasOwn(activeConfig,key))delete modelGateway.config[key];
+        Object.assign(modelGateway.config,activeConfig);
+        if('configSha256'in modelGateway)modelGateway.configSha256=hash(JSON.stringify(modelGateway.config));
+      }
+      const activeCredentialProvider=activeConfig.credentialProvider??'default';
       let oodGateway;
       if(OOD_CASES.includes(caseId)&&!comparison){
         if(!oodGateways.has(caseId))oodGateways.set(caseId,createCandidateGateway(caseId,{
-          config:{...config,model:demoModel,maxCallsPerServerSession:90},traceDirectory:path.join(out,'stage3b_ood','interactive-calls','cloud'),
+          config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(out,'stage3b_ood','interactive-calls','cloud'),
         }));
         oodGateway=oodGateways.get(caseId);
       }
+      if(pathname==='/fire-demo-api/provider-info'&&req.method==='GET')
+        return send({preset,model:activeConfig.model,baseUrl:activeConfig.baseUrl,credentialProvider:activeCredentialProvider});
       if(pathname==='/fire-demo-api/local-perception-info'&&req.method==='GET')return send(localVision.info());
       if(pathname==='/fire-demo-api/local-policy-info'&&req.method==='GET')return send({variants:ALL_POLICY_VARIANTS.map(variant=>localPolicy.info(variant))});
       const batch=params.get('batch');
@@ -123,12 +139,20 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       if(!req.headers['content-type']?.startsWith('application/json'))throw Error('JSON required');
       const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>96*1024*1024)throw Error('payload too large');chunks.push(c);}
       const body=JSON.parse(Buffer.concat(chunks));
+      if(pathname==='/fire-demo-api/provider-select'){
+        if(run||comparison)throw Error('provider cannot change during a comparison');
+        if(!Object.hasOwn(providerTable,body?.preset))throw Error('invalid provider preset');
+        fs.mkdirSync(path.dirname(providerPath),{recursive:true});
+        fs.writeFileSync(providerPath,JSON.stringify({preset:body.preset})+'\n');
+        return send({preset:body.preset,model:providerTable[body.preset].model});
+      }
       if(pathname==='/fire-demo-api/commander-decide'){
         if(offline||comparison&&(!commanderRun||!comparison.real))throw Error('commander calls disabled');
         const id=run??caseId??'interactive';
         if(!commanderGateways.has(id))commanderGateways.set(id,new CommanderGateway({
           nav,geometry:geometryFor(caseId),
-          config:{...config,model:demoModel,maxCallsPerEpisode:COMMANDER_LIMIT,maxCallsPerServerSession:run?COMMANDER_LIMIT:90},
+          config:{...activeConfig,...providerTable[comparison?.modelPreset??preset],
+           maxCallsPerEpisode:COMMANDER_LIMIT,maxCallsPerServerSession:run?COMMANDER_LIMIT:90},
           traceDirectory:run?path.join(comparison.directory,'calls',run):path.join(out,'stage3b_ood','interactive-calls','commander'),
         }));
         return send(await commanderGateways.get(id).decide(body));

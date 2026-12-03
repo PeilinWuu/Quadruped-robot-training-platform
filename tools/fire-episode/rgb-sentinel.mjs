@@ -1,0 +1,24 @@
+
+export const RGB_SENTINEL_DEFAULTS = Object.freeze({threshold:550,intervalSeconds:2,windowSeconds:12});
+export function createRgbSentinel({threshold=RGB_SENTINEL_DEFAULTS.threshold,windowSeconds=RGB_SENTINEL_DEFAULTS.windowSeconds}={}){
+ if(!Number.isFinite(threshold)||threshold<1||!Number.isFinite(windowSeconds)||windowSeconds<2)
+  throw Error('invalid fixed RGB sentinel limits');
+ let referenceScreenPresent=null,lastTick=-1,trigger=null;
+ return Object.freeze({
+  observe({tick,screenPresent,warmChangePixels}){
+   if(!Number.isInteger(tick)||tick<0||tick<lastTick||typeof screenPresent!=='boolean'||
+    !Number.isFinite(warmChangePixels)||warmChangePixels<0)throw Error('invalid public fixed RGB sentinel sample');
+   if(tick===lastTick)return trigger?{...trigger}:null;
+   lastTick=tick;
+   if(referenceScreenPresent===null){referenceScreenPresent=screenPresent;return null;}
+   if(!trigger&&tick*.05<windowSeconds&&referenceScreenPresent!==true&&warmChangePixels>threshold)
+    trigger={reason:'fixed-rgb-anomaly',triggerTick:tick,triggerSimTime:tick*.05,
+     savedSeconds:Number((windowSeconds-tick*.05).toFixed(3)),warmChangePixels,threshold};
+   if(!trigger&&tick*.05>=windowSeconds)
+    trigger={reason:'normal-window-elapsed',triggerTick:tick,triggerSimTime:tick*.05,
+     savedSeconds:0,warmChangePixels,threshold};
+   return trigger?{...trigger}:null;
+  },
+  snapshot(){return {referenceScreenPresent,lastTick,trigger:trigger?{...trigger}:null};},
+ });
+}

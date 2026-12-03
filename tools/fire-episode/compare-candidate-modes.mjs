@@ -20,11 +20,13 @@ const {values:args}=parseArgs({options:{
  groups:{type:'string',default:'A,B'},delay:{type:'string',default:'15'},
  'max-calls':{type:'string'},split:{type:'string',default:'development'},repeats:{type:'string',default:'1'},jobs:{type:'string'},'previous-batch':{type:'string'},
  'playwright-module':{type:'string'},'resume-dir':{type:'string'},channel:{type:'string',default:'msedge'},port:{type:'string',default:'4173'},
+ 'model-preset':{type:'string'},
 }});
-const stage3b=args.mode==='stage3b';
-const hybrid=args.mode==='hybrid',full=args.mode==='full',real=args.mode==='real'||hybrid||full||stage3b;
-const gc=args.mode==='gc',local=args.mode==='local'||gc,policyMode=local||hybrid||full||stage3b,repeats=Number(args.repeats),split=args.split;
-const casePool=stage3b&&split==='development'?[...DEVELOPMENT.filter(row=>core.includes(row.id)),...OOD_CASES.map(getOodCase)]:
+const stage3b=args.mode==='stage3b',stage3c=args.mode==='stage3c';
+const hybrid=args.mode==='hybrid',full=args.mode==='full',real=args.mode==='real'||hybrid||full||stage3b||stage3c;
+const gc=args.mode==='gc',local=args.mode==='local'||gc,policyMode=local||hybrid||full||stage3b||stage3c,repeats=Number(args.repeats),split=args.split;
+const modelPreset=args['model-preset']??(stage3c?'qwen3.7-plus':'gpt-6.1-sol');
+const casePool=(stage3b||stage3c)&&split==='development'?[...DEVELOPMENT.filter(row=>core.includes(row.id)),...OOD_CASES.map(getOodCase)]:
  split==='development'?DEVELOPMENT:split==='reserved'?CASES.filter(row=>row.split==='reserved'):[];
 const caseIds=args.cases==='all'?casePool.map(c=>c.id):args.cases.split(',');
 const groups=args.groups.split(',');
@@ -35,8 +37,8 @@ const gcGroups=['GC_tv_only','GC_tv_slots','GC_stove_only','GC_all'];
 const maxCalls=Number(args['max-calls']??(policyMode?36:8)),delaySeconds=real||local?null:Number(args.delay),jobs=Number(args.jobs??(real||local?1:2)),port=Number(args.port);
 const limit=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
 const stage3bGroups=['L_gru','GC_all','C','MLLM_GC'];
-const validMode=['injected','real','local','hybrid','full','gc','stage3b'].includes(args.mode);
-const allowedGroups=stage3b?stage3bGroups:gc?gcGroups:local?localGroups:hybrid?['H_hybrid']:full?fullGroups:['A','B','C'];
+const validMode=['injected','real','local','hybrid','full','gc','stage3b','stage3c'].includes(args.mode);
+const allowedGroups=stage3b?stage3bGroups:stage3c?['MLLM_GC']:gc?gcGroups:local?localGroups:hybrid?['H_hybrid']:full?fullGroups:['A','B','C'];
 const expectedGroups=full?groups.length===fullGroups.length&&fullGroups.every(group=>groups.includes(group)):true;
 if(!validMode||!['development','reserved'].includes(split)||!casePool.length||caseIds.some(id=>!casePool.some(c=>c.id===id))||
  groups.some(group=>!allowedGroups.includes(group))||!expectedGroups||
@@ -45,19 +47,21 @@ if(!validMode||!['development','reserved'].includes(split)||!casePool.length||ca
  split==='development'&&args.mode==='full'&&args.cases!=='all'||
  gc&&(args.cases!=='all'||repeats!==1||maxCalls!==36||gcGroups.some(group=>!groups.includes(group)))||
  stage3b&&(args.cases!=='all'||repeats!==1||maxCalls!==36||stage3bGroups.some(group=>!groups.includes(group)))||
+ stage3c&&(args.cases!=='all'||repeats!==1||maxCalls!==36||groups.length!==1||groups[0]!=='MLLM_GC'||
+  !['qwen3.7-plus','qwen3.8-flash','gpt-6.1-sol'].includes(modelPreset))||
  !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||
  !real&&!local&&!limit(delaySeconds,1,60)||!limit(repeats,1,3)||!policyMode&&repeats!==1)
  throw Error('invalid comparison parameters');
 if(local&&jobs!==1)throw Error('Local GPU comparison requires --jobs 1 for comparable latency');
 if(real&&jobs!==1)throw Error('Real comparison requires --jobs 1 so model calls run serially');
-if(real)requireCredential();
-if(local||stage3b){
+if(real)requireCredential(modelPreset==='gpt-6.1-sol'?'default':'dashscope');
+if(local||stage3b||stage3c){
  const worker=new LocalPolicyWorker();
  for(const group of groups.filter(group=>Object.hasOwn(GC_MODES,group))){
   if(!worker.info(GC_MODES[group]).available)throw Error('Stage 3A checkpoint unavailable: '+group);
  }
- if(stage3b&&worker.info(GC_MODES.GC_all).weightsSha256!=='3dd250a6ce42a5e9cc98c5316aceeee980ff01ea7d7943084b6ad0180c60038a')
-  throw Error('Stage 3B requires the Stage 3A frozen GC weights');
+ if((stage3b||stage3c)&&worker.info(GC_MODES.GC_all).weightsSha256!=='3dd250a6ce42a5e9cc98c5316aceeee980ff01ea7d7943084b6ad0180c60038a')
+  throw Error('Stage 3 evaluation requires the Stage 3A frozen GC weights');
 }
 const git=(...values)=>execFileSync('git',values,{cwd:root,encoding:'utf8'}).trim();
 let freezeCommit=null;
@@ -76,6 +80,7 @@ if(split==='reserved'){
 }
 const casesFor=group=>{
  if(stage3b)return group==='MLLM_GC'?caseIds:group==='L_gru'?['OOD01']:OOD_CASES;
+ if(stage3c)return caseIds;
  return !gc||group==='GC_all'?caseIds:caseIds.filter(id=>group==='GC_stove_only'?id<'D10':id>='D10');
 };
 const runs=groups.flatMap(group=>casesFor(group).flatMap(id=>Array.from({length:repeats},(_,n)=>({group,name:`${id}-${group}${repeats>1?`-r${n+1}`:''}` }))));
@@ -87,7 +92,7 @@ const maxCallsByRun=Object.fromEntries(runNames.map(name=>[name,hybridRuns.inclu
  (full||stage3b)&&name.endsWith('-C')?8:maxCalls]));
 const providerCallBudget=runNames.filter(name=>!localRuns.includes(name)).reduce((n,name)=>n+maxCallsByRun[name],0);
 const directory=args['resume-dir']?resolve(args['resume-dir']):join(root,
- stage3b?'outputs/fire_app_demo/stage3b_ood':gc?'outputs/fire_app_demo/policy_training/gc_stage3a/comparisons':'outputs/fire_app_demo/comparisons',
+ stage3c?'outputs/fire_app_demo/stage3c_qwen_sentinel':stage3b?'outputs/fire_app_demo/stage3b_ood':gc?'outputs/fire_app_demo/policy_training/gc_stage3a/comparisons':'outputs/fire_app_demo/comparisons',
  new Date().toISOString().replace(/[:.]/g,'-')+'-'+args.mode+'-'+randomUUID().slice(0,8));
 mkdirSync(join(directory,'runs'),{recursive:true});
 const results=new Map();
@@ -149,8 +154,10 @@ function record(name){
  if(!real&&traces.length)throw Error('unexpected provider trace in delay injection');
  const stage3=Object.hasOwn(GC_MODES,log.modelRun.experimentGroup);
  return {caseId:log.suite.caseId,group:policyByRun[name]??log.modelRun.experimentGroup,model:log.modelRun.model,outcome,
-  ...(stage3b?{commanderCalls,commanderDirective:log.modelRun.commanderDirective,commanderReportReviews:log.modelRun.commanderReportReviews,
-   goalTarget:log.modelRun.goalTarget,infrastructureFailure:log.modelRun.infrastructureFailure}:{}),
+  ...(stage3b||stage3c?{commanderCalls,commanderDirective:log.modelRun.commanderDirective,commanderReportReviews:log.modelRun.commanderReportReviews,
+   goalTarget:log.modelRun.goalTarget,infrastructureFailure:log.modelRun.infrastructureFailure,
+   triggerReason:log.modelRun.triggerReason??null,triggerSimTime:log.modelRun.triggerSimTime??null,
+   triggerSavedSeconds:log.modelRun.sentinelTrigger?.savedSeconds??0,sentinel:log.modelRun.sentinel??null}:{}),
   ...(stage3?{goalTarget:log.modelRun.goalTarget,localPredictionCount:log.modelRun.localPredictionCount}:{}),
   callMetrics:measured,
   modelDecisions:calls.map(c=>({captureTick:c.captureTick,responseTick:c.responseTick,action:c.action,latencyMs:c.latencyMs,
@@ -158,7 +165,7 @@ function record(name){
   executionReceipts:log.policySteps.map(s=>({executionTick:s.executionTick,action:s.action,result:s.result?.reason})),
   metrics:{modelCalls:traces.length,proposals:calls.length,tokens:allCalls.filter(c=>Number.isFinite(c.usage?.total_tokens)).reduce((n,c)=>n+c.usage.total_tokens,0),
    callsWithReportedTokens:allCalls.filter(c=>Number.isFinite(c.usage?.total_tokens)).length,
-   wallWaitSeconds:round((stage3b?allCalls.filter(c=>c.callId):calls).reduce((n,c)=>n+(c.wallMs??0),0)/1000),
+   wallWaitSeconds:round(((stage3b||stage3c)?allCalls.filter(c=>c.callId):calls).reduce((n,c)=>n+(c.wallMs??0),0)/1000),
    injectedSeconds:real||local?0:calls.length*delaySeconds,
    localInferenceMs:calls.reduce((n,c)=>n+(c.local?.inferenceMs??0),0),yoloInferenceMs:calls.reduce((n,c)=>n+(c.local?.yoloInferenceMs??0),0),
    prefetches:calls.filter(c=>c.requestDuringLocalTask).length},
@@ -272,7 +279,7 @@ async function launchRenderer(chromium){
 }
 const server=await createServer({root,configFile:false,logLevel:'error',cacheDir:join(root,'node_modules/.vite-fire-comparison'),
  optimizeDeps:{entries:['tools/fire-episode/demo.html']},
- server:{host:'127.0.0.1',port,strictPort:true},plugins:[fireDemoPlugin({offline:local,comparison:{runs:runNames,directory,maxCalls,real,local,hybrid,full,localRuns,hybridRuns,policyByRun,maxCallsByRun,split,port}})]});
+ server:{host:'127.0.0.1',port,strictPort:true},plugins:[fireDemoPlugin({offline:local,comparison:{runs:runNames,directory,maxCalls,real,local,hybrid,full,stage3b,stage3c,sentinel:stage3c,modelPreset,localRuns,hybridRuns,policyByRun,maxCallsByRun,split,port}})]});
 const pageUrl=`http://127.0.0.1:${port}/tools/fire-episode/demo.html?comparison=1`;
 let browser;
 try{
@@ -310,8 +317,9 @@ try{
     const policy=localGroups.includes(item?.group)||['H_hybrid','MLLM_GC'].includes(item?.group)?item.group:'cloud';
     const caseId=run.slice(0,run.indexOf('-'));
     try{
-     await page.evaluate(options=>window.episodeDiagnostics.runComparison(options),{run,caseId,split:stage3b&&OOD_CASES.includes(caseId)?'ood':split,
-      maxCalls:stage3b&&policy==='cloud'?maxCallsByRun[run]:maxCalls,delaySeconds,policyMode:policy,stepLocalTasks:stage3b||policy!=='cloud'});
+     await page.evaluate(options=>window.episodeDiagnostics.runComparison(options),{run,caseId,split:(stage3b||stage3c)&&OOD_CASES.includes(caseId)?'ood':split,
+      maxCalls:stage3b&&policy==='cloud'?maxCallsByRun[run]:maxCalls,delaySeconds,policyMode:policy,
+      sentinel:stage3c,stepLocalTasks:stage3b||stage3c||policy!=='cloud'});
      const row=record(run);results.set(run,row);
      console.log(run,row.outcome.conclusion,'success='+row.outcome.success,'proposals='+row.metrics.proposals,'replayDiff='+row.replay.maxAbsoluteDifference);
     }catch(error){

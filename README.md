@@ -3,7 +3,7 @@
 面向室内火情场景的**多模态主动感知、低频高层任务规划与本地复核执行**研究工作流（基于 PlayCanvas / React / Vite / Node 本地网关与 Go2 官方网格）。
 
 - **当前主线入口**：[研究进展与实验状态](docs/CURRENT_RESEARCH_STATUS.md) · [项目交接说明](docs/ANTIGRAVITY_HANDOFF.md) · [文档总导航](docs/README.md)
-- **第三阶段评测**：[Stage 3A 跨物体零样本](outputs/fire_app_demo/policy_training/gc_stage3a/cross-target-report.md) · [Stage 3B 语义指挥与本地执行](outputs/fire_app_demo/stage3b_ood/stage3b-report.md)
+- **第三阶段评测**：[Stage 3A 跨物体零样本](outputs/fire_app_demo/policy_training/gc_stage3a/cross-target-report.md) · [Stage 3B 语义指挥与本地执行](outputs/fire_app_demo/stage3b_ood/stage3b-report.md) · [Stage 3C 固定 RGB 事件哨兵](outputs/fire_app_demo/stage3c_qwen_sentinel/report.md)
 - **Step 2A 训练与评测**：[D01–D12 开发集报告](outputs/fire_app_demo/comparisons/dev12-real-summary.md) · [H01–H06 留出评测记录及协议偏差](outputs/fire_app_demo/policy_training/holdout6-final-report.md) · [冻结候选权重](tools/fire-episode/policy-training/checkpoints/)
 - **模型与训练文档**：[模型接入与协议合同](tools/fire-episode/MODEL_INTEGRATION.md) · [训练前本地感知与审核](tools/fire-episode/LOCAL_TRAINING_WORKFLOW.md)
 
@@ -25,6 +25,13 @@ npm run dev
 「策略执行」可切换纯当前帧 MLP、单帧显式账本 MLP、像素 GRU、像素 + YOLO GRU 和 Hybrid。本地策略默认从仓库内带 SHA-256 的冻结候选权重加载，也可用 `FIRE_POLICY_DIR` 指定。四种纯本地模式无需云端凭据。Hybrid 使用验证集冻结阈值，每回合最多升级两次到 C 组。
 
 选择「MLLM 指挥官 + GC-GRU（推荐演示）」并在场景菜单选 OOD01 或 OOD02，然后点击「运行模型闭环」。gpt-6.1-sol 负责语义分诊。发生处置交接后，Stage 3A 的冻结 GC-GRU 负责目标导航、处置与复核。正常指令由本地采样后复核。真实对照中耦合组通过 8/8，平均每局一次云端调用，浏览器平均等待 11.83 秒。
+
+Stage 3C 增加 DashScope 模型预设与固定 RGB 事件哨兵。真实 `qwen3.7-plus` 串行对照在 OOD01/OOD02 和核心六关通过 8/8，误报与误用资源均为 0；异常条件在 6–8 秒唤醒指挥官，正常条件仍在 12 秒兜底唤醒。9 次请求平均网关延迟 1.51 秒，全部 Chromium 原子回放误差为 0。该批与 Stage 3B 使用不同模型和网络条件，延迟数据为观测性比较。
+
+```powershell
+node tools/fire-episode/compare-candidate-modes.mjs --mode stage3c --jobs 1 --model-preset qwen3.7-plus --groups MLLM_GC --cases all
+node tools/fire-episode/summarize-stage3c.mjs
+```
 
 ```powershell
 node tools/fire-episode/compare-candidate-modes.mjs --mode stage3b --jobs 1 --cases all --groups L_gru,GC_all,C,MLLM_GC

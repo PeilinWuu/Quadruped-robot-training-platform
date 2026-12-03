@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {PNG} from 'pngjs';
-import {ModelGateway,sanitizeInput,requestBody,hash} from './model-gateway.mjs';
+import {ModelGateway,sanitizeInput,requestBody,requestParameters,hash} from './model-gateway.mjs';
 import {candidateInput,validateAction,PROTOCOL,EXPERIMENT_GROUPS,PLAN_ACTIONS} from './candidate-protocol.mjs';
 import {generateCandidates} from './candidate-planner.mjs';
 import {thermalPixels,fixedRgbChanges} from './candidate-executor.mjs';
@@ -124,7 +124,7 @@ export class CandidateGateway extends ModelGateway{
   assert(!this.active,'model request already in progress');assert(this.calls<this.config.maxCallsPerServerSession,'model session request budget exhausted');
   const input=this.cleanInput(raw),request=this.buildRequest(input),requestJson=JSON.stringify(request);
   const key=this.credential(),callId=randomUUID();this.active=true;this.calls++;const started=Date.now();
-  const trace={schema:'fire-model-call-v1',callId,startedAt:new Date(started).toISOString(),...this.info(input.experimentGroup),requestSha256:hash(requestJson),requestParameters:{reasoning_effort:request.reasoning_effort,max_completion_tokens:request.max_completion_tokens,response_format:request.response_format,store:false},input:structuredClone(input)};
+  const trace={schema:'fire-model-call-v1',callId,startedAt:new Date(started).toISOString(),...this.info(input.experimentGroup),requestSha256:hash(requestJson),requestParameters:requestParameters(request),input:structuredClone(input)};
   const inspection=this.inspectRequest(input,request);
   trace.attachments=inspection.attachments;
   for(const group of [trace.input,...(trace.input.recentViews??[])])for(const p of group.packets)if(p.valid){const bytes=Buffer.from(p.image.slice(22),'base64');p.image={sha256:hash(bytes),bytes:bytes.length};}
