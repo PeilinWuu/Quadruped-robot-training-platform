@@ -13,6 +13,7 @@ export class CandidateEpisode extends ThermalEpisode {
   super(nav,config,seed,runId);this.geometry=geometry;this.cameraTarget=this.kitchen?'stove':'tv';this.catalogCache=null;
  }
  get screenPresent(){return this.time<this.config.occlusionUntil;}
+ get sourceOnset(){return this.kitchen?this.config.onset:3.2;}
  candidates(){
   const key=JSON.stringify([this.tick,this.robot,this.screenPresent]);
   if(this.catalogCache?.key!==key)this.catalogCache={key,value:generateCandidates(this.nav,this.geometry,{robot:this.robot,tick:this.tick,screenPresent:this.screenPresent})};
@@ -63,7 +64,7 @@ export class CandidateEpisode extends ThermalEpisode {
      if(!eligibility.ok){this.complete({ok:false,reason:eligibility.reason,used:p.used});}
      else{
       const use=Math.min(DT,this.resources);this.resources=Math.max(0,this.resources-use);p.used+=use;
-      const active=this.abnormal&&p.target===this.target&&this.time>=(this.kitchen?this.config.onset:3.2);
+      const active=this.abnormal&&p.target===this.target&&this.time>=this.sourceOnset;
       if(!active)this.misappliedResource+=use;
       if(active&&use>0){this.dose+=use*this.config.effectiveness*(.95+(this.seed%11)/100);
        if(this.dose>=4&&this.extinguishedAt===null){this.extinguishedAt=this.time;this.event('source-suppressed');}}
@@ -75,16 +76,16 @@ export class CandidateEpisode extends ThermalEpisode {
    if(this.time>=this.config.duration)this.finish('timeout');
   }finally{this.thermalStepping=false;}
   const after=this.heatDrive();
-  for(const target of ['tv','stove']){const drive=(before[target]+after[target])/2,tau=drive>this.surfaceHeat[target]?this.config.thermalHeatingSeconds:this.config.thermalCoolingSeconds;
+  for(const target of Object.keys(this.surfaceHeat)){const drive=(before[target]+after[target])/2,tau=drive>this.surfaceHeat[target]?this.config.thermalHeatingSeconds:this.config.thermalCoolingSeconds;
    this.surfaceHeat[target]=drive+(this.surfaceHeat[target]-drive)*Math.exp(-DT/tau);}
-  if(this.deferredFinish!==null){const conclusion=this.deferredFinish;this.deferredFinish=null;super.finish(conclusion);}
+  if(this.deferredFinish!==null){const conclusion=this.deferredFinish;this.deferredFinish=null;this.finish(conclusion);}
  }
  export(){return {...super.export(),schema:'fire-episode-candidates-v1',candidateGeometry:this.geometry,
   scope:'Known-map candidate selection with abstract geometric work envelope and continuous relative heat. No learned navigation or calibrated safety distance.'};}
 }
-export function replayCandidates(log,nav,geometry=log.candidateGeometry){
+export function replayCandidates(log,nav,geometry=log.candidateGeometry,EpisodeClass=CandidateEpisode){
  if(log.schema!=='fire-episode-candidates-v1'||log.navigationSourceSha256!==nav.data.sourceSha256||JSON.stringify(geometry)!==JSON.stringify(log.candidateGeometry))throw Error('candidate replay geometry mismatch');
- const e=new CandidateEpisode(nav,geometry,log.config,log.seed,log.runId);
+ const e=new EpisodeClass(nav,geometry,log.config,log.seed,log.runId);
  for(const event of log.events){
   if(!['command','decision-delay','observe','task-cancelled'].includes(event.type))continue;
   while(e.tick<event.tick&&!e.done)e.step();if(e.tick!==event.tick)throw Error('candidate replay event time mismatch');

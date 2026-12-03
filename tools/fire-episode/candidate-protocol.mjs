@@ -3,23 +3,27 @@ export const PROTOCOL='fire-policy-candidates-v1';
 export const EXPERIMENT_GROUPS=['A','B','C'];
 export const ATOMIC_ACTIONS=['moveTo','suppress','wait','report'];
 export const PLAN_ACTIONS=['survey','suppressAndVerify'];
-const idPattern=/^t\d+-p-?\d+_-?\d+-s[01]:(tv|stove):(observe|work):\d+$/;
+const idPattern=/^t\d+-p-?\d+_-?\d+-s[01]:([a-z][a-z0-9_-]{0,31}):(observe|work):\d+$/;
 export function validateAction(a,catalog,group){
+ const targets=catalog?.targets?.map(target=>target.id)??['tv','stove'];
  if(group==='A'&&!ATOMIC_ACTIONS.includes(a?.type))return 'action-unavailable-in-group';
  if(a?.type==='suppressAndVerify'){
   const keys=['type','target','duration','verifySeconds'];
-  if(Object.keys(a).length!==keys.length||keys.some(key=>!Object.hasOwn(a,key))||!['tv','stove'].includes(a.target))return 'invalid-suppression-plan';
+  if(Object.keys(a).length!==keys.length||keys.some(key=>!Object.hasOwn(a,key))||!targets.includes(a.target))return 'invalid-suppression-plan';
   if(!Number.isFinite(a.duration)||a.duration<1||a.duration>15)return 'invalid-suppression-duration';
   if(!Number.isFinite(a.verifySeconds)||a.verifySeconds<4||a.verifySeconds>20)return 'invalid-verification-duration';
   return null;
  }
  if(a?.type==='survey'){
-  if(Object.keys(a).length!==2||!Array.isArray(a.targets)||a.targets.length<1||a.targets.length>2||a.targets.some(t=>!['tv','stove'].includes(t))||new Set(a.targets).size!==a.targets.length)return 'invalid-survey-plan';
+  if(Object.keys(a).length!==2||!Array.isArray(a.targets)||a.targets.length<1||a.targets.length>2||a.targets.some(t=>!targets.includes(t))||new Set(a.targets).size!==a.targets.length)return 'invalid-survey-plan';
   return null;
  }
+ if(a?.type==='suppress'&&targets.includes(a.target)&&!['tv','stove'].includes(a.target))
+  return fixedValidate({...a,target:'tv'});
  if(a?.type!=='moveTo')return fixedValidate(a);
- if(Object.keys(a).length!==2||!Object.hasOwn(a,'viewpoint')||typeof a.viewpoint!=='string'||!idPattern.test(a.viewpoint))return 'invalid-candidate-action';
- if(catalog&&!catalog.candidates.some(c=>c.id===a.viewpoint))return 'stale-or-unknown-candidate';
+ const matched=typeof a.viewpoint==='string'&&idPattern.exec(a.viewpoint);
+ if(Object.keys(a).length!==2||!Object.hasOwn(a,'viewpoint')||!matched||!targets.includes(matched[1]))return 'invalid-candidate-action';
+ if(catalog?.candidates&&!catalog.candidates.some(c=>c.id===a.viewpoint))return 'stale-or-unknown-candidate';
  return null;
 }
 export function rebindCandidateAction(action,observedCatalog,currentCatalog){

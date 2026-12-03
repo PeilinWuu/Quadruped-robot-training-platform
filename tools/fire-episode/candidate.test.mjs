@@ -11,6 +11,9 @@ import {CandidateGateway,parseCandidateAction} from './candidate-gateway.mjs';
 import {executeSurvey} from './survey-executor.mjs';
 import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,candidateVerificationStatus} from './candidate-executor.mjs';
 import {DEVELOPMENT} from './suite.mjs';
+import {CommanderGateway,parseDirective} from './commander-gateway.mjs';
+import {extendOodGeometry,getOodCase,OodEpisode} from './ood-suite.mjs';
+import {VisualGeometry} from './visual-geometry.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
 const make=(config={})=>new CandidateEpisode(nav,geometry,config,17,'test');
@@ -21,6 +24,68 @@ function imageInput(e){
  const packets=row.input.packets.map(p=>({...p,tick:e.tick,simTime:e.time,image:p.valid?'data:image/png;base64,'+fs.readFileSync(new URL(assets[p.image.sha256].path,base)).toString('base64'):null}));
  return candidateInput(e.proprioception(),packets,[],e.candidates());
 }
+test('commander sends a current public allowlist and enforces two directives per episode',async()=>{
+ const e=make(),input={...imageInput(e),episodeId:'semantic-test',scenario:'hidden',config:{abnormal:true}};
+ const config={...JSON.parse(fs.readFileSync(new URL('./model-config.json',import.meta.url))),maxCallsPerServerSession:3};
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'commander-test-'));
+ let sent=0;
+ const body={choices:[{finish_reason:'stop',message:{content:'{"directive":"inspect_target","target":"tv"}'}}]};
+ const gateway=new CommanderGateway({nav,geometry,config,traceDirectory:directory,apiKey:'unit-test-credential',
+  fetchImpl:async(_,request)=>{
+   sent++;
+   const sections=JSON.parse(request.body).messages[1].content;
+   const metadata=JSON.parse(sections[0].text);
+   assert.deepEqual(Object.keys(metadata),['protocol','packets','proprioception','map']);
+   assert.equal(sections.filter(row=>row.type==='image_url'&&row.image_url.detail==='high').length,3);
+   assert.ok(!sections[0].text.includes('semantic-test')&&!sections[0].text.includes('abnormal'));
+   return new Response(JSON.stringify(body));
+  }});
+ try{
+  assert.throws(()=>parseDirective(body,[{id:'table'}]),/unmapped/);
+  assert.throws(()=>parseDirective({choices:[{finish_reason:'stop',message:{content:
+   '{"directive":"delegate_suppress","target":"tv","duration":5}'}}]},[{id:'tv'}]),/invalid/);
+  assert.deepEqual((await gateway.decide(input)).action,{directive:'inspect_target',target:'tv'});
+  assert.equal((await gateway.decide(input)).ok,true);
+  await assert.rejects(gateway.decide(input),/episode request budget/);
+  assert.equal(sent,2);
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});
+test('new mapped target accepts only current candidates and requires two suppression doses with exact replay',()=>{
+ const file=new URL('../../outputs/fire_app_demo/visual-geometry.bin',import.meta.url);
+ const bytes=fs.readFileSync(file);
+ const depth=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),
+  JSON.parse(fs.readFileSync(new URL('visual-geometry.json',file))));
+ const {config,seed}=getOodCase('OOD02');
+ const extended=extendOodGeometry(geometry,config,depth);
+ const e=new OodEpisode(nav,extended,config,seed,'ood-test');
+ assert.deepEqual(Object.keys(extended.targets),['tv','stove','table']);
+ assert.equal(e.cameraTarget,'tv');
+ assert.equal(validateAction({type:'suppress',target:'table',duration:5},e.candidates()),null);
+ assert.equal(validateAction({type:'suppress',target:'table',duration:5},make().candidates()),'unknown-target');
+ act(e,{type:'wait',duration:12});
+ const work=e.candidates().candidates.find(candidate=>candidate.target==='table'&&candidate.role==='work');
+ assert.ok(work);
+ act(e,{type:'moveTo',viewpoint:work.id});
+ assert.equal(e.cameraTarget,'table');
+ for(let count=1;count<=2;count++){
+  assert.ok(act(e,{type:'suppress',target:'table',duration:5}).ok);
+  assert.equal(e.extinguishedAt!==null,count===2);
+ }
+ act(e,{type:'report',conclusion:'unresolved'});
+ assert.deepEqual(replayCandidates(e.export(),nav,extended,OodEpisode).state(),e.state());
+});
+test('OOD thermal stability permits warm normal evidence and rejects changing RGB or post-application normal reports',()=>{
+ const frame=tick=>({tick,valid:true,target:'tv',robot:[1,2],visibility:.5,
+  thermal:{hotPixels:300,peakRelative:.65},rgb:{warmChangePixels:0,intervalWarmChangePixels:0}});
+ const args={conclusion:'normal',captureTick:260,frames:[frame(200),frame(260)],history:[],initialTarget:'tv'};
+ assert.equal(reviewCandidateReport(args).ok,false);
+ assert.equal(reviewCandidateReport({...args,stableHeatNormal:true}).ok,true);
+ args.frames[1].rgb.warmChangePixels=500;
+ assert.equal(reviewCandidateReport({...args,stableHeatNormal:true}).reason,'report-current-rgb-anomaly');
+ assert.equal(reviewCandidateReport({...args,stableHeatNormal:true,history:[
+  {action:{type:'suppress',target:'tv'},result:{used:5}},
+ ]}).reason,'report-normal-after-resource-use');
+});
 test('all development cases produce reachable, diverse geometric candidates without hidden labels',()=>{
  for(const row of DEVELOPMENT){const e=make(row.config),catalog=e.candidates();
   assert.ok(catalog.candidates.length>0,row.id);assert.ok(catalog.candidates.some(c=>c.target===e.target&&c.role==='work'),row.id+' work');

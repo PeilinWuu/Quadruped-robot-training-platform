@@ -56,14 +56,15 @@ export class CandidateGateway extends ModelGateway{
   const group=raw.experimentGroup??'B';
   assert(EXPERIMENT_GROUPS.includes(group),'invalid candidate experiment group');
   assert(Array.isArray(raw.history)&&raw.history.length<=20,'invalid history');
-  for(const h of raw.history)assert(!validateAction(h.action,undefined,group),'invalid candidate action history');
+  const targets={targets:Object.keys(this.geometry.targets).map(id=>({id}))};
+  for(const h of raw.history)assert(!validateAction(h.action,targets,group),'invalid candidate action history');
   // Reuse the frozen packet/state/receipt validator, then restore validated dynamic action IDs.
-  const frozenHistory=raw.history.map(h=>({...h,action:h.action.type==='moveTo'?{type:'moveTo',viewpoint:'inspect'}:PLAN_ACTIONS.includes(h.action.type)?{type:'wait',duration:1}:h.action}));
+  const frozenHistory=raw.history.map(h=>({...h,action:h.action.type==='moveTo'?{type:'moveTo',viewpoint:'inspect'}:PLAN_ACTIONS.includes(h.action.type)?{type:'wait',duration:1}:h.action.type==='suppress'?{...h.action,target:'tv'}:h.action}));
   const safe=sanitizeInput({...raw,history:frozenHistory});
   safe.history.forEach((h,i)=>{h.action=structuredClone(raw.history[i].action);});
   const present=raw.map?.candidates?.screenPresent;
   assert(typeof present==='boolean','mapped occluder state required');
-  assert(['tv','stove'].includes(raw.proprioception.cameraTarget),'invalid camera target');
+  assert(Object.hasOwn(this.geometry.targets,raw.proprioception.cameraTarget),'invalid camera target');
   const catalog=generateCandidates(this.nav,this.geometry,{robot:safe.proprioception.robot,tick:safe.proprioception.tick,screenPresent:present});
   assert(JSON.stringify(raw.map.candidates)===JSON.stringify(catalog),'candidate snapshot mismatch');
   const views=raw.recentViews??[];assert(Array.isArray(views)&&views.length<=2,'invalid recent view history');

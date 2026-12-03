@@ -13,6 +13,7 @@ import {RulePolicy} from './policy-v2.mjs';
 import {policyInput} from './protocol.mjs';
 import {makePerceptionRecord} from './perception-adapter.mjs';
 import {CASES,DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
+import {extendOodGeometry,getOodCase,OOD_CASES,OOD_VERSION,OodEpisode} from './ood-suite.mjs';
 import {createStoveAnomaly} from './stove-anomaly.mjs';
 import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
@@ -59,8 +60,27 @@ window.addEventListener('error',e=>{runtimeErrors.push(String(e.message));$('err
 const rawVertex=`attribute vec3 aPosition;uniform mat4 matrix_model;uniform mat4 matrix_viewProjection;void main(){gl_Position=matrix_viewProjection*matrix_model*vec4(aPosition,1.);}`;
 const rawFragment=`precision highp float;uniform vec3 uColor;void main(){gl_FragColor=vec4(uColor,1.);}`;
 function flat(name,color){const mat=new pc.ShaderMaterial({uniqueName:name,attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:rawVertex,fragmentGLSL:rawFragment});mat.setParameter('uColor',color);mat.cull=pc.CULLFACE_NONE;return mat;}
-const cold=flat('episode-cold',[.08,.0064,.276]),hotTv=flat('episode-tv',[1,1,0]),hotStove=flat('episode-stove',[1,1,0]);
-const masks={other:flat('episode-mask-other',[0,0,0]),tv:flat('episode-mask-tv',[1,0,0]),stove:flat('episode-mask-stove',[0,0,1])};
+const cold=flat('episode-cold',[.08,.0064,.276]),hotTv=flat('episode-tv',[1,1,0]),hotStove=flat('episode-stove',[1,1,0]),hotTable=flat('episode-table',[1,1,0]);
+const masks={other:flat('episode-mask-other',[0,0,0]),tv:flat('episode-mask-tv',[1,0,0]),stove:flat('episode-mask-stove',[0,0,1]),table:flat('episode-mask-table',[0,1,0])};
+const thermalMaterials={tv:hotTv,stove:hotStove,table:hotTable};
+function surfaceProp(name,color,position,scale,surfaceTag){
+ const material=new pc.StandardMaterial();
+ material.diffuse=new pc.Color(...color);
+ material.update();
+ const entity=new pc.Entity(name);
+ entity.addComponent('render',{type:'box',material});
+ entity.setPosition(...position);
+ entity.setLocalScale(...scale);
+ entity.enabled=false;
+ app.root.addChild(entity);
+ for(const instance of entity.render.meshInstances) materialRows.push({instance,original:material,tag:surfaceTag});
+ return entity;
+}
+const warmPanel=surfaceProp('Warm display panel',[.39,.25,.19],[4.43,1,-4.36],[.09,.45,.72],'tv');
+const sideTable=surfaceProp('Side table',[.36,.24,.15],[5.3,.84,-3.1],[.35,.22,.39],'table');
+const oodCase=()=>OOD_CASES.includes($('scenario').value);
+const viewSource=()=>episode instanceof OodEpisode?episode.sourceFields():episode.fields();
+const fixedEvidenceTarget=()=>episode instanceof OodEpisode?modelRun?.goalTarget??initialTarget:initialTarget;
 const gas=[[9.11,.959,-6.597],[9.11,.959,-7.003]].map((c,i)=>createGasVolume(app,c,i));
 const anomaly=createStoveAnomaly(app);
 const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
@@ -68,25 +88,28 @@ function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_applianc
 function poseFor(kind){
  if(kind==='spectator')return orbit.pose();
  const kitchen=episode.kitchen;
- if(kind==='fixed')return kitchen?{position:[7.9,2.2,-5.6],target:[9.1,.96,-6.8]}:{position:[6.65,2.25,-3.3],target:[4.6,.95,-3.9]};
- const [x,z]=episode.robot;if(isVisual())return {position:[x,.50,z],target:episode.lookAt};if(episode instanceof CandidateEpisode)return {position:[x,.50,z],target:candidateGeometry.targets[episode.cameraTarget].position};return {position:[x,.50,z],target:kitchen?[9.11,1,-6.8]:[4.25,1.35,-4.43]};
+ if(kind==='fixed')return episode instanceof OodEpisode?{position:[6.85,2.25,-2.8],target:[4.85,1,-3.85]}:
+  kitchen?{position:[7.9,2.2,-5.6],target:[9.1,.96,-6.8]}:{position:[6.65,2.25,-3.3],target:[4.6,.95,-3.9]};
+ const [x,z]=episode.robot;if(isVisual())return {position:[x,.50,z],target:episode.lookAt};if(episode instanceof CandidateEpisode)return {position:[x,.50,z],target:episode.geometry.targets[episode.cameraTarget].position};return {position:[x,.50,z],target:kitchen?[9.11,1,-6.8]:[4.25,1.35,-4.43]};
 }
 function setView(kind,pass='rgb'){
  candidateRoot.enabled=kind==='spectator'&&$('show-candidates').checked;
  displayPass=pass;const p=poseFor(kind),activeCamera=kind==='spectator'?spectatorCamera:camera;camera.enabled=kind!=='spectator';spectatorCamera.enabled=kind==='spectator';activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
  rig.robotRoot.enabled=(kind==='fixed'||kind==='spectator')&&pass==='rgb';
- for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:pass==='mask'?masks[row.tag]:row.tag==='tv'?hotTv:row.tag==='stove'?hotStove:cold;
- volume.entity.enabled=pass==='rgb'&&(episode.fields().flame>1e-4||episode.fields().smoke>1e-4);
+ for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:pass==='mask'?masks[row.tag]:thermalMaterials[row.tag]??cold;
+ const source=viewSource();volume.entity.enabled=pass==='rgb'&&(source.flame>1e-4||source.smoke>1e-4);
  for(const g of gas)g.entity.enabled=pass==='rgb'&&episode.fields().burner>0;
  anomaly.entity.enabled=pass==='rgb'&&episode.fields().stoveFlame>0;
  return p;
 }
 function sync(){
  if(!loaded)return;const s=episode.state(),f=s.fields;
- volume.update(f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
+ volume.update(f.oodSource??f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
  screen.enabled=s.simTime<episode.config.occlusionUntil;
  const pixelsNode=room.findByName('F_appliance_tv_pixels');if(pixelsNode)pixelsNode.enabled=episode.kitchen||s.simTime<44/24;
- for(const [m,h] of [[hotTv,.08+.92*f.heat],[hotStove,.08+.92*f.stoveHeat]])m.setParameter('uColor',[h,h*h,.3*(1-h)]);
+ for(const [key,heat] of Object.entries({tv:f.heat,stove:f.stoveHeat,table:f.targetHeat?.table??0})){
+  const h=.08+.92*heat;thermalMaterials[key].setParameter('uColor',[h,h*h,.3*(1-h)]);
+ }
  const q=new pc.Quat().setFromEulerAngles(0,s.heading*180/Math.PI,0);
  const walking=s.pending?.type==='moveTo';
  rig.applyPose({sequence:s.tick,simulationTime:s.simTime,wallTime:0,rootPosition:[s.robot[0],.32,s.robot[1]],rootOrientation:[q.x,q.y,q.z,q.w],joints:GO2_JOINT_NAMES.map((name,i)=>({name,position:i%3===0?0:i%3===1?.8+(walking?.12*Math.sin(s.simTime*8+Math.floor(i/3)*Math.PI):0):-1.5}))});
@@ -113,7 +136,7 @@ async function settle(){await frame();await frame();}
 function pixels(){ctx.drawImage(canvas,0,0,960,540);return ctx.getImageData(0,0,960,540).data;}
 function cueFrom(image,mask,baseline,thermal){
  const result={};
- for(const [id,ch] of [['tv',0],['stove',2]]){
+ for(const [id,ch] of sideTable.enabled?[['tv',0],['stove',2],['table',1]]:[['tv',0],['stove',2]]){
   let count=0,hot=0,heat=0,changed=0,warm=0,blue=0,warmAll=0,blueAll=0,minX=960,maxX=0,minY=540,maxY=0;
   for(let i=0;i<mask.length;i+=4)if(mask[i+ch]>220&&mask[i+(ch===0?2:0)]<30){const p=i/4,x=p%960,y=Math.floor(p/960);count++;minX=Math.min(x,minX);maxX=Math.max(x,maxX);minY=Math.min(y,minY);maxY=Math.max(y,maxY);if(thermal){hot+=image[i]>62?1:0;heat+=Math.max(0,(image[i]/255-.08)/.92);}}
   // RGB region includes the plume above the mapped object. Mask is geometric metadata, not a fire label.
@@ -217,7 +240,8 @@ function currentPolicyInput(options={}){
  if(candidateCatalog?.generatedAtTick!==episode.tick)refreshCandidates();
  const observationTick=lastPackets[0]?.tick;
  return candidateInput(p,lastPackets,actionHistory,episode.candidates(),{...options,group:candidateGroup,fixedRgbReference,referenceScreenPresent,
-  verificationStatus:candidateGroup==='A'?null:candidateVerificationStatus({tick:p.tick,frames:publicFrames,history:actionHistory,initialTarget,referenceScreenPresent}),
+  verificationStatus:candidateGroup==='A'?null:candidateVerificationStatus({tick:p.tick,frames:publicFrames,history:actionHistory,
+   initialTarget:fixedEvidenceTarget(),referenceScreenPresent,stableHeatNormal:episode instanceof OodEpisode}),
   recentViews:surveyViews.filter(v=>v.tick<observationTick&&observationTick-v.tick<=1200).slice(-2).map(v=>({...v,
    screenPresent:publicFrames.find(frame=>frame.tick===v.tick)?.screenPresent??null}))});
 }
@@ -226,12 +250,12 @@ function currentLocalInput(){
  input.history=actionHistory.slice(-20).map(({tick,action,result})=>({tick,action:structuredClone(action),result:structuredClone(result)}));
  input.publicFrames=publicFrames.slice(-3);
  input.referenceScreenPresent=referenceScreenPresent;
- input.fixedRgbTarget=initialTarget;
+ input.fixedRgbTarget=fixedEvidenceTarget();
  input.fixedRgbChangePixels={referenceTick:0,current:input.publicFrames.at(-1)?.rgb??null,
   history:input.publicFrames.slice(0,-1).map(frame=>({tick:frame.tick,valid:frame.valid,
    warmChangePixels:frame.rgb?.warmChangePixels??0,blueChangePixels:frame.rgb?.blueChangePixels??0,
    warmChangeDelta:frame.rgb?.warmChangeDelta??null,intervalWarmChangePixels:frame.rgb?.intervalWarmChangePixels??null}))};
- input.canWork=Object.fromEntries(['tv','stove'].map(target=>[target,episode.canSuppress(target).ok]));
+ input.canWork=Object.fromEntries(input.map.targets.map(({id})=>[id,episode.canSuppress(id).ok]));
  return input;
 }
 async function inferPublicVision(packets){
@@ -333,10 +357,10 @@ function refreshCandidates(){
  $('visual-panel').hidden=!isVisual()||!visualSelection;document.querySelector('.candidate-panel').hidden=isVisual();
  candidateCatalog=!isVisual()&&episode instanceof CandidateEpisode?episode.candidates():null;
  const options=candidateCatalog?.candidates??[];const selection=$('candidate-select').value;
- $('candidate-select').replaceChildren(...options.map((c,i)=>new Option(`${i+1} · ${c.target==='tv'?'电视':'灶台'}${c.role==='work'?'处置':'观察'} · 路程 ${c.pathLength.toFixed(2)} m · 几何通视 ${Math.round(c.geometricVisibility*100)}%`,c.id)));
+ $('candidate-select').replaceChildren(...options.map((c,i)=>new Option(`${i+1} · ${c.target==='tv'?'电视':c.target==='stove'?'灶台':c.target}${c.role==='work'?'处置':'观察'} · 路程 ${c.pathLength.toFixed(2)} m · 几何通视 ${Math.round(c.geometricVisibility*100)}%`,c.id)));
  if(options.some(c=>c.id===selection))$('candidate-select').value=selection;
  $('candidate-summary').textContent=candidateCatalog?`t=${episode.time.toFixed(2)} s 更新 · ${options.length} 个候选位置 · 蓝色观察 / 橙色处置 · 黄色为选中位置与路径。到位后重新采集。`:'固定点位对照模式：沿用原有五个点位。';
- $('candidate-empty').textContent=candidateCatalog?candidateCatalog.targets.filter(t=>!t.workCandidates||!t.observationCandidates).map(t=>`${t.id==='tv'?'电视':'灶台'}：${!t.observationCandidates?'无可达通视观察点；':''}${!t.workCandidates?'无可达通视处置点':''}`).join(' / '):'';
+ $('candidate-empty').textContent=candidateCatalog?candidateCatalog.targets.filter(t=>!t.workCandidates||!t.observationCandidates).map(t=>`${t.id==='tv'?'电视':t.id==='stove'?'灶台':t.id}：${!t.observationCandidates?'无可达通视观察点；':''}${!t.workCandidates?'无可达通视处置点':''}`).join(' / '):'';
  renderCandidates();
 }
 function renderCandidates(){
@@ -404,7 +428,7 @@ async function callLocalExecutor(action,options={}){
  if(plansEnabled&&(PLAN_ACTIONS.includes(action.type)||action.type==='wait'&&action.duration>=4)){
   const earlier=lastPackets.length?{tick:lastPackets[0].tick,packets:lastPackets}:null;
   const plan=await executeCandidatePlan({action,proprioception:()=>episode.proprioception(),
-   getCandidates:()=>episode.candidates().candidates,canWork:target=>episode.canSuppress(target),
+   getCandidates:()=>episode.candidates().candidates,canWork:target=>episode.canSuppress(target),targets:candidateCatalog.targets,
    act:primitive=>act(primitive,{onProgress}),observe,cancelled:()=>cancelRequested});
   surveyViews=[...(earlier?[earlier]:[]),...plan.views].filter(v=>v.tick<lastPackets[0]?.tick).slice(-2);
   receipt={ok:plan.ok,reason:plan.reason,action:action.type,steps:plan.steps,observationTicks:plan.views.map(v=>v.tick)};
@@ -415,13 +439,34 @@ async function callLocalExecutor(action,options={}){
  return {tool,taskId:task.id,status:task.status,maxDurationTicks,arguments:structuredClone(action),startedTick,finishedTick:episode.tick,simulatedDurationSeconds:(episode.tick-startedTick)*.05,result:receipt};
 }
 function reset(){
- scenePaused=false;$('pause-scene').textContent='暂停仿真';const selected=getCase($('scenario').value);if(selected.split!=='development'&&!(selected.split==='reserved'&&comparison?.split==='reserved'&&comparison.reservedEvaluation===true))throw Error('reserved case is not available in development UI');episode=$('navigation-mode').value==='visual'?new VisualEpisode(nav,candidateGeometry,depthGeometry,selected.config,selected.seed,crypto.randomUUID()):$('navigation-mode').value==='dynamic'?new CandidateEpisode(nav,candidateGeometry,selected.config,selected.seed,crypto.randomUUID()):new ($('engine').value==='continuous'?ThermalEpisode:Episode)(nav,selected.config,selected.seed,crypto.randomUUID());selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
+ scenePaused=false;$('pause-scene').textContent='暂停仿真';
+ const selected=oodCase()?getOodCase($('scenario').value):getCase($('scenario').value);
+ if(selected.split==='reserved'&&!(comparison?.split==='reserved'&&comparison.reservedEvaluation===true))throw Error('reserved case is not available in development UI');
+ if(selected.split==='ood'){$('navigation-mode').value='dynamic';candidateGroup='C';}
+ const runId=crypto.randomUUID();
+ if(selected.split==='ood'){
+  const geometry=extendOodGeometry(candidateGeometry,selected.config,depthGeometry);
+  episode=new OodEpisode(nav,geometry,selected.config,selected.seed,runId);
+ }else if($('navigation-mode').value==='visual'){
+  episode=new VisualEpisode(nav,candidateGeometry,depthGeometry,selected.config,selected.seed,runId);
+ }else{
+  episode=$('navigation-mode').value==='dynamic'?new CandidateEpisode(nav,candidateGeometry,selected.config,selected.seed,runId):
+   new ($('engine').value==='continuous'?ThermalEpisode:Episode)(nav,selected.config,selected.seed,runId);
+ }
+ warmPanel.enabled=episode.ood?.scene==='warm-panel';
+ sideTable.enabled=episode.ood?.scene==='side-table';
+ const anchor=[4.25,.65,-4.43];
+ if(sideTable.enabled){
+  const position=episode.geometry.targets.table.position;
+  volume.place(position.map((value,i)=>value-anchor[i]),[.62,.75,.62],anchor);
+ }else volume.place();
+ selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
  policy=null;policyKind='manual';modelRun=null;taskRuntime=null;cancelRequested=false;localFeatureSequence=[];lastPackets=[];surveyViews=[];lastSaved=null;baselines.clear();$('outcome').textContent='';$('status').textContent=isVisual()?(serviceAvailable?'点击「运行模型闭环」，模型将根据三路观测决定下一步，无需手动选点。':'模型服务未连接，可查看三路观测。'):serviceAvailable?'场景就绪 · 可运行案例、规则或模型闭环':'场景就绪 · 可运行案例或规则演示';$('error').textContent='';$('validation').textContent='尚未校验';sync();renderLog();
  publicFrames=[];fixedBaseline=null;previousFixedRgb=null;fixedRgbReference=null;referenceScreenPresent=null;initialTarget=null;conflictVersion=0;
  observer.reset();if(exportUrl){URL.revokeObjectURL(exportUrl);exportUrl=null;}$('download-log').hidden=true;
 }
-function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?replayCandidates:log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
-async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:SUITE_VERSION,caseId:$('scenario').value,split:comparison?.split==='reserved'?'reserved':'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch(modelApi('save-run'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
+function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?(trace,scene)=>replayCandidates(trace,scene,episode.geometry,episode instanceof OodEpisode?OodEpisode:undefined):log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
+async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:oodCase()?OOD_VERSION:SUITE_VERSION,caseId:$('scenario').value,split:oodCase()?'ood':comparison?.split==='reserved'?'reserved':'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch(modelApi('save-run'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
 async function scriptedDemo(){
  if(isVisual())throw Error('脚本演示请切换到候选点或固定点位对照');
  reset();policyKind='scripted-demo';scriptActive=true;scriptStop=false;observer.stage('固定脚本演示 · 未调用模型');$('status').textContent='正在运行案例脚本';$('stop-script').disabled=false;
@@ -466,7 +511,10 @@ async function previewInput(){
  try{observer.inspect(turn,await inspectInput(input));}catch(e){observer.error(turn,e.message);$('model-status').textContent=e.message;}
 }
 function modelApi(endpoint){
- return '/fire-demo-api/'+endpoint+(comparison?.run?'?run='+encodeURIComponent(comparison.run):'');
+ const params=new URLSearchParams();
+ if(comparison?.run)params.set('run',comparison.run);
+ else if(oodCase())params.set('case',$('scenario').value);
+ return '/fire-demo-api/'+endpoint+(params.size?'?'+params:'');
 }
 function beginModelRequest(input,indices){
  const turn=observer.begin(input);observer.stage(input.proprioception.busy?'本地技能执行中 · 并行请求下一决策':'准备模型输入');
@@ -478,7 +526,7 @@ function beginModelRequest(input,indices){
   observer.reply(turn,reply);
   return Promise.resolve({reply,turn,input,indices,captureTick,wallMs:0,capturedConflictVersion});
  }
- const selectedPolicy=activePolicyMode();
+ const selectedPolicy=activePolicyMode()==='MLLM_GC'?'GC_all':activePolicyMode();
  if(LOCAL_MODES[selectedPolicy]){
   const localInput=currentLocalInput(),packets=lastPackets;
   modelRequestCaptureTick=captureTick;modelRequestStartedAt=startedAt;modelRequestInFlight=true;
@@ -499,7 +547,8 @@ function beginModelRequest(input,indices){
     const r=await fetch('/fire-demo-api/local-policy-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant,sequence})});
     if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
     const raw=await r.json();
-    const decode=goalConditioned?(index,input)=>decodeGcAction(index,input,goal):
+    const decode=goalConditioned?(index,input)=>modelRun?.commanderDirective==='delegate_suppress'&&index===5?
+     null:decodeGcAction(index,input,goal):
      selectedPolicy==='GC_tv_slots'?(index,input)=>TV_SLOT_ACTIONS.includes(index)?maskAndDecodeAction(index,input):null:
      maskAndDecodeAction;
     const selected=selectLegalPrediction(raw,localInput,decode,goalConditioned?{actions:GC_ACTIONS,unresolved:7}:undefined);
@@ -565,7 +614,8 @@ function injectedProposal(input){
 }
 async function checkCandidateReport(action,envelope){
  const review=()=>reviewCandidateReport({conclusion:action.conclusion,captureTick:envelope.captureTick,frames:publicFrames,
-  history:actionHistory,initialTarget,conflictingAction:envelope.capturedConflictVersion!==conflictVersion});
+  history:actionHistory,initialTarget:fixedEvidenceTarget(),stableHeatNormal:episode instanceof OodEpisode,
+  conflictingAction:envelope.capturedConflictVersion!==conflictVersion});
  return confirmCandidateReport({observe,review,wait:act,canContinue:()=>!episode.done&&!stopRequested});
 }
 function recordModelCall(envelope,discardReason){
@@ -588,18 +638,86 @@ async function waitForOperator(){
   if(stepPermit){stepPermit=false;break;}
  }
 }
+async function supervisedAction(action,source,review=null){
+ const tick=episode.tick;
+ const tool=await callLocalExecutor(action);
+ const step={tick,executionTick:tick,action,source,result:structuredClone(tool.result),localTool:tool,
+  ...(review?{reportReview:review}:{})};
+ policySteps.push(step);
+ actionHistory.push({tick,action,result:step.result,finishedTick:tool.finishedTick});
+ policy.decisions.push({tick,action,reason:source});
+ if(!episode.done&&lastPackets.some(packet=>packet.tick!==episode.tick))await observe();
+ return step.result;
+}
+async function commandTriage(){
+ for(let attempt=0;attempt<2&&!episode.done&&!stopRequested;attempt++){
+  const input=currentPolicyInput(),turn=observer.begin(input);
+  const captureTick=episode.tick,started=performance.now();
+  $('model-status').textContent='正在请求语义裁决';
+  modelRequestCaptureTick=captureTick;modelRequestStartedAt=started;modelRequestInFlight=true;advancing=true;
+  let reply;
+  try{
+   const response=await fetch(modelApi('commander-decide'),{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({episodeId:episode.id,proprioception:input.proprioception,packets:input.packets,map:input.map})});
+   if(!response.ok)throw Error('语义指挥官 HTTP '+response.status+' '+await response.text());
+   reply=await response.json();
+  }catch(error){reply={ok:false,error:error.message};}
+  finally{advancing=false;modelRequestInFlight=false;modelRequestCaptureTick=null;}
+  observer.reply(turn,reply);
+  const {inspection,...receipt}=reply;
+  modelRun.commanderCalls.push({...receipt,captureTick,responseTick:episode.tick,wallMs:performance.now()-started,
+   requestSha256:inspection?.requestSha256??null});
+  if(reply.callId)modelRun.cloudCallCount++;
+  if(!reply.ok){modelRun.stopReason='commander-request-failed';modelRun.infrastructureFailure=true;return;}
+  if(episode.done||stopRequested)return;
+  await observe();
+  const {directive,target}=reply.action;
+  if(directive==='inspect_target'){
+   if(attempt===1){modelRun.stopReason='commander-inspection-budget';return;}
+   const result=await supervisedAction({type:'survey',targets:[target]},'commander-inspection');
+   if(!result.ok){modelRun.stopReason=result.reason;return;}
+   continue;
+  }
+  modelRun.goalTarget=target;
+  modelRun.commanderDirective=directive;
+  if(episode.proprioception().cameraTarget!==target){
+   const result=await supervisedAction({type:'survey',targets:[target]},'goal-handoff-observation');
+   if(!result.ok){modelRun.commanderDirective=null;modelRun.stopReason=result.reason;return;}
+  }
+  return;
+ }
+}
+async function completeNormalDirective(){
+ while(!episode.done&&!stopRequested){
+  await waitForOperator();
+  if(stopRequested)break;
+  const action={type:'report',conclusion:'normal'};
+  const review=await checkCandidateReport(action,{captureTick:episode.tick,capturedConflictVersion:conflictVersion});
+  modelRun.commanderReportReviews.push({tick:episode.tick,...review});
+  if(review.ok){await supervisedAction(action,'normal-directive-verified',review);return;}
+  if(!['report-missing-spaced-observations','report-normal-window-incomplete',
+   'report-surface-warming','report-current-surface-still-hot','report-current-rgb-anomaly',
+   'report-current-sensors-unavailable'].includes(review.reason)){
+   modelRun.stopReason=review.reason;
+   break;
+  }
+  if(!episode.done)await supervisedAction({type:'wait',duration:6},'normal-directive-public-sampling');
+ }
+ if(!episode.done)await supervisedAction({type:'report',conclusion:'unresolved'},'normal-directive-unresolved');
+}
 async function modelBaseline(){
- const selectedPolicy=activePolicyMode(),localMode=Boolean(LOCAL_MODES[selectedPolicy]);
+ const selectedPolicy=activePolicyMode(),commander=selectedPolicy==='MLLM_GC',localMode=commander||Boolean(LOCAL_MODES[selectedPolicy]);
  if(localMode&&$('navigation-mode').value!=='dynamic')throw Error('本地策略需要动态候选导航');
  if(localMode)candidateGroup='C';
  reset();policyKind=localMode?'local-policy':'vlm';policy={decisions:[]};
  modelActive=true;pauseRequested=false;stopRequested=false;stepPermit=false;modelRequestInFlight=false;modelRequestCaptureTick=null;modelControls();
  const info=comparison?.delaySeconds!=null?{model:'deterministic-public-pixel-rule',maxCallsPerEpisode:comparison.maxCalls}:
-  localMode?await (async()=>{const variant=LOCAL_MODES[selectedPolicy];const availability=localPolicyInfo?.variants?.find(v=>v.variant===variant);if(!availability?.available)throw Error(`本地策略 ${variant} 尚无可用训练权重`);if(selectedPolicy==='H_hybrid'&&(!Number.isFinite(availability.hybridThreshold)||!Number.isFinite(availability.hybridMarginThreshold)))throw Error('H_hybrid 缺少冻结验证阈值');return {model:selectedPolicy==='H_hybrid'?'H_hybrid':variant,localPolicy:true,variant,hybridThreshold:availability.hybridThreshold,hybridMarginThreshold:availability.hybridMarginThreshold,weightsSha256:availability.weightsSha256,maxCallsPerEpisode:36};})():
-  await fetch(modelApi('model-info')+(comparison?.run?'&':'?')+'navigation='+$('navigation-mode').value+'&group='+candidateGroup).then(r=>{if(!r.ok)throw Error('无法读取本地模型配置');return r.json();});
+  localMode?await (async()=>{const variant=commander?GC_MODES.GC_all:LOCAL_MODES[selectedPolicy];const availability=localPolicyInfo?.variants?.find(v=>v.variant===variant);if(!availability?.available)throw Error(`本地策略 ${variant} 尚无可用训练权重`);if(selectedPolicy==='H_hybrid'&&(!Number.isFinite(availability.hybridThreshold)||!Number.isFinite(availability.hybridMarginThreshold)))throw Error('H_hybrid 缺少冻结验证阈值');return {model:commander?'MLLM_GC':selectedPolicy==='H_hybrid'?'H_hybrid':variant,localPolicy:true,variant,hybridThreshold:availability.hybridThreshold,hybridMarginThreshold:availability.hybridMarginThreshold,weightsSha256:availability.weightsSha256,maxCallsPerEpisode:36};})():
+  await fetch(modelApi('model-info')+(comparison?.run||oodCase()?'&':'?')+'navigation='+$('navigation-mode').value+'&group='+candidateGroup).then(r=>{if(!r.ok)throw Error('无法读取本地模型配置');return r.json();});
  if(comparison)info.maxCallsPerEpisode=Math.min(info.maxCallsPerEpisode,comparison.maxCalls);
  modelRun={...info,cloudCallCount:0,localPredictionCount:0,hybridEscalationCount:0,hybridEscalatedTargets:[],experimentGroup:comparison?.localMode??comparison?.policyMode??(comparison||episode instanceof CandidateEpisode&&!isVisual()?candidateGroup:null),comparisonRun:comparison?.run??null,
   injectedDelaySeconds:comparison?.delaySeconds??null,startedAt:new Date().toISOString(),calls:[],stopReason:null,infrastructureFailure:false};
+ if(commander)Object.assign(modelRun,{experimentGroup:'MLLM_GC',commanderCalls:[],commanderReportReviews:[],commanderDirective:null});
  $('model-status').textContent=localMode?`${info.model} · 本地推理`:`${info.model} · 仅服务端持有凭据 · 正在采集图像`;
  await observe();
  if(Object.hasOwn(GC_MODES,selectedPolicy)){
@@ -608,6 +726,15 @@ async function modelBaseline(){
   const goal=comparison?.goalTarget??initialTarget;
   if(!goal||goal!==initialTarget)throw Error('Stage 3A goal must match the public monitoring task');
   modelRun.goalTarget=goal;
+ }
+ if(commander||episode instanceof OodEpisode)await supervisedAction({type:'wait',duration:12},'initial-public-sampling');
+ if(commander){
+  await commandTriage();
+  if(modelRun.commanderDirective==='normal_clearance')await completeNormalDirective();
+  else if(!modelRun.commanderDirective&&!episode.done){
+   modelRun.stopReason??=stopRequested?'operator-stop':'commander-unresolved';
+   await supervisedAction({type:'report',conclusion:'unresolved'},'commander-unresolved');
+  }
  }
  let prefetchedDecision=null;
  while(!episode.done){
@@ -694,12 +821,15 @@ async function modelBaseline(){
 async function modelBatch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`模型运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;const r=await modelBaseline();batchResults.push(r);$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);if(r.infrastructureFailure)break;}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
 async function runComparison(options){
  if(busy||!loaded||!serviceAvailable)throw Error('comparison renderer unavailable');
- const group=options.run.slice(4),caseId=options.caseId??options.run.slice(0,3),caseRow=CASES.find(row=>row.id===caseId);
+ const [prefix,...suffix]=options.run.split('-');
+ const group=suffix.join('-'),caseId=options.caseId??prefix;
+ const caseRow=OOD_CASES.includes(caseId)?getOodCase(caseId):CASES.find(row=>row.id===caseId);
  const reserved=options.split==='reserved';
- const validRun=options.run.startsWith(caseId+'-')&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6])-(?:[ABC]|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
- const validSplit=caseRow?.split===(reserved?'reserved':'development');
+ const validRun=prefix===caseId&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6]|OOD0[12])-(?:[ABC]|MLLM_GC|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
+ const validSplit=caseRow?.split===(options.split??'development');
  const policyMode=options.policyMode??options.localMode??'cloud';
- if(!validRun||!validSplit||reserved&&Object.hasOwn(GC_MODES,policyMode)||policyMode!=='cloud'&&(!Object.hasOwn(LOCAL_MODES,policyMode)||policyMode!==group.replace(/-r[1-3]$/,''))||
+ if(!validRun||!validSplit||reserved&&(Object.hasOwn(GC_MODES,policyMode)||policyMode==='MLLM_GC')||
+  policyMode!=='cloud'&&((!Object.hasOwn(LOCAL_MODES,policyMode)&&policyMode!=='MLLM_GC')||policyMode!==group.replace(/-r[1-3]$/,''))||
   policyMode==='cloud'&&!['A','B','C'].includes(group)||
   !Number.isInteger(options.maxCalls)||options.maxCalls<1||options.maxCalls>36||
   options.delaySeconds!=null&&(!Number.isInteger(options.delaySeconds)||options.delaySeconds<1||options.delaySeconds>60))throw Error('invalid comparison options');
@@ -716,7 +846,7 @@ async function runComparison(options){
  finally{if(reserved)$('scenario').querySelector(`option[value="${caseId}"]`)?.remove();comparison=null;candidateGroup=$('candidate-group').value;busy=false;modelActive=false;controls(!loaded);}
 }
 async function batch(){cancelBatch=false;batchResults=[];for(const c of DEVELOPMENT){if(cancelBatch)break;$('scenario').value=c.id;$('batch-status').textContent=`运行 ${c.id} · ${batchResults.length+1}/${DEVELOPMENT.length}`;batchResults.push(await baseline());$('batch-status').textContent=JSON.stringify(batchResults.map(r=>({id:r.caseId,...r.outcome})),null,2);}document.documentElement.dataset.batch=JSON.stringify(batchResults);}
-function controls(disabled){for(const id of ['navigation-mode','candidate-select','candidate-go','engine','script-run','scenario','baseline','reset','capture','wait','inspect','operate','suppress','verify','save','model-run','model-batch','batch','preview-input','local-perception-run','policy-mode'])$(id).disabled=disabled;const localSelected=LOCAL_MODES[$('policy-mode').value];$('model-run').disabled=disabled||(localSelected?!localPolicyInfo?.variants?.some(v=>v.variant===localSelected&&v.available):!serviceAvailable);$('model-batch').disabled=disabled||!serviceAvailable;$('local-perception-run').disabled=disabled||!localPerceptionAvailable;$('engine').disabled=disabled||$('navigation-mode').value!=='fixed';$('candidate-group').disabled=disabled||Boolean(localSelected)||$('navigation-mode').value!=='dynamic';for(const id of ['script-run','baseline','batch','inspect','operate'])$(id).disabled=disabled||isVisual();$('candidate-go').disabled=disabled||!candidateCatalog?.candidates.length;$('cancel-batch').disabled=!loaded;$('stop-script').disabled=!scriptActive;modelControls();}
+function controls(disabled){for(const id of ['navigation-mode','candidate-select','candidate-go','engine','script-run','scenario','baseline','reset','capture','wait','inspect','operate','suppress','verify','save','model-run','model-batch','batch','preview-input','local-perception-run','policy-mode'])$(id).disabled=disabled;const commanderSelected=$('policy-mode').value==='MLLM_GC',localSelected=commanderSelected?GC_MODES.GC_all:LOCAL_MODES[$('policy-mode').value];$('model-run').disabled=disabled||commanderSelected&&!serviceAvailable||(localSelected?!localPolicyInfo?.variants?.some(v=>v.variant===localSelected&&v.available):!serviceAvailable);$('model-batch').disabled=disabled||!serviceAvailable;$('local-perception-run').disabled=disabled||!localPerceptionAvailable;$('engine').disabled=disabled||$('navigation-mode').value!=='fixed';$('navigation-mode').disabled=disabled||oodCase();$('candidate-group').disabled=disabled||Boolean(localSelected)||oodCase()||$('navigation-mode').value!=='dynamic';for(const id of ['script-run','baseline','batch','inspect','operate'])$(id).disabled=disabled||isVisual();$('candidate-go').disabled=disabled||!candidateCatalog?.candidates.length;$('cancel-batch').disabled=!loaded;$('stop-script').disabled=!scriptActive;modelControls();}
 async function guarded(fn){if(busy)return;busy=true;controls(true);try{await fn();}catch(e){runtimeErrors.push(e.stack??String(e));$('error').textContent=e.message;observer.stage('运行失败');console.error(e);}finally{busy=false;modelActive=false;controls(!loaded);}}
 $('pause-model').onclick=()=>{pauseRequested=!pauseRequested;stepPermit=false;modelControls();if(!pauseRequested)wakeModel?.();};
 $('step-model').onclick=()=>{stepPermit=true;wakeModel?.();};
@@ -738,7 +868,7 @@ $('capture').onclick=()=>guarded(observe);$('wait').onclick=()=>guarded(async()=
 for(const v of ['inspect','operate'])$(v).onclick=()=>guarded(async()=>{const c=episode instanceof CandidateEpisode?episode.candidates().candidates.find(c=>c.target===(episode.kitchen?'stove':'tv')&&c.role===(v==='inspect'?'observe':'work')):null;if(episode instanceof CandidateEpisode&&!c)throw Error('当前没有合适的候选位置');await manualAct({type:'moveTo',viewpoint:c?.id??v});await observe();await previewInput();});
 $('suppress').onclick=()=>guarded(async()=>{await manualAct({type:'suppress',target:episode.kitchen?'stove':'tv',duration:5});await observe();});$('verify').onclick=()=>guarded(verify);$('save').onclick=()=>guarded(save);
 async function main(){
- $('scenario').innerHTML=DEVELOPMENT.map(c=>`<option value="${c.id}">${c.id} ${c.label}</option>`).join('');
+ $('scenario').innerHTML=[...DEVELOPMENT,...OOD_CASES.map(getOodCase)].map(c=>`<option value="${c.id}">${c.id} ${c.label}</option>`).join('');
  controls(true);candidateGeometry=await fetch('/fire-demo-data/candidate-geometry.json').then(r=>r.json());nav=new Navigation(await fetch('/fire-demo-data/navigation.json').then(r=>r.json()));
  const depthBytes=await fetch('/fire-demo-data/visual-geometry.bin').then(r=>r.arrayBuffer()),depthMeta=await fetch('/fire-demo-data/visual-geometry.json').then(r=>r.json());
  const depthHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',depthBytes)),v=>v.toString(16).padStart(2,'0')).join('');if(depthHash!==depthMeta.sha256)throw Error('visual geometry checksum mismatch');depthGeometry=new VisualGeometry(depthBytes,depthMeta);

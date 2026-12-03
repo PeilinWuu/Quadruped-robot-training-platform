@@ -52,7 +52,13 @@ export async function createVolume(app,base,progress=()=>{}){
  const entity=new pc.Entity('TV cached Pyro');entity.addComponent('render',{type:'box',material:mat});entity.enabled=false;
  entity.setPosition(...meta.worldLower.map((v,i)=>(v+meta.worldUpper[i])/2));entity.setLocalScale(...meta.worldLower.map((v,i)=>meta.worldUpper[i]-v));app.root.addChild(entity);
  const indices=[-1,-1];
- return {entity,meta,update(fields){
+ return {entity,meta,place(offset=[0,0,0],scale=[1,1,1],anchor=[0,0,0]){
+   const transform=bound=>bound.map((v,i)=>anchor[i]+(v-anchor[i])*scale[i]+offset[i]);
+   const lower=transform(meta.worldLower),upper=transform(meta.worldUpper);
+   mat.setParameter('uLower',lower);mat.setParameter('uUpper',upper);
+   entity.setPosition(...lower.map((v,i)=>(v+upper[i])/2));
+   entity.setLocalScale(...lower.map((v,i)=>upper[i]-v));
+ },update(fields){
    const pos=Math.min(frames.length-1,fields.sourceTime*meta.fps),a=Math.floor(pos),b=Math.min(a+1,frames.length-1);
    [a,b].forEach((idx,i)=>{if(indices[i]!==idx){textures[i].lock().set(frames[idx]);textures[i].unlock();indices[i]=idx;}});
    mat.setParameter('uA',textures[0]);mat.setParameter('uB',textures[1]);mat.setParameter('uMix',pos-a);

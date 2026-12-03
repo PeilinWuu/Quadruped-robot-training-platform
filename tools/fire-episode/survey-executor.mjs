@@ -1,6 +1,6 @@
 // Executes a bounded information-gathering plan using only current public geometry.
-export async function executeSurvey({targets,getCandidates,move,observe,onStep=async()=>{},cancelled=()=>false,ended=()=>false}){
- if(!Array.isArray(targets)||targets.length<1||targets.length>2||targets.some(t=>!['tv','stove'].includes(t))||new Set(targets).size!==targets.length)throw Error('invalid-survey-plan');
+export async function executeSurvey({targets,allowedTargets=['tv','stove'],getCandidates,move,observe,onStep=async()=>{},cancelled=()=>false,ended=()=>false}){
+ if(!Array.isArray(targets)||targets.length<1||targets.length>2||targets.some(t=>!allowedTargets.includes(t))||new Set(targets).size!==targets.length)throw Error('invalid-survey-plan');
  const steps=[],views=[];
  for(const target of targets){
   if(cancelled()||ended())return {ok:false,reason:cancelled()?'operator-stop':'episode-ended',action:'survey',steps,views};

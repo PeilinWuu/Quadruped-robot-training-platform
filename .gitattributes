@@ -50,3 +50,6 @@
 /tools/fire-episode/policy-training/feature-schema.json text eol=lf
 /tools/fire-episode/policy-training/gc-features.mjs text eol=lf
 /tools/fire-episode/policy-training/gc-schema.json text eol=lf
+/tools/fire-episode/commander-gateway.mjs text eol=lf
+/tools/fire-episode/commander-prompt.txt text eol=lf
+/tools/fire-episode/ood-suite.mjs text eol=lf
