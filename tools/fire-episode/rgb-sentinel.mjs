@@ -1,5 +1,12 @@
 
 export const RGB_SENTINEL_DEFAULTS = Object.freeze({threshold:550,intervalSeconds:2,windowSeconds:12});
+export function normalDirectiveRecovery({reason,commanderCalls,retryWaits}){
+ if(reason==='report-current-rgb-anomaly'){
+  return commanderCalls<2?{kind:'retriage'}:{kind:'unresolved',stopReason:'commander-normal-conflict-with-rgb-anomaly'};
+ }
+ if(retryWaits<2)return {kind:'wait',duration:6};
+ return {kind:'unresolved',stopReason:`normal-directive-retry-limit:${reason}`};
+}
 export function createRgbSentinel({threshold=RGB_SENTINEL_DEFAULTS.threshold,windowSeconds=RGB_SENTINEL_DEFAULTS.windowSeconds}={}){
  if(!Number.isFinite(threshold)||threshold<1||!Number.isFinite(windowSeconds)||windowSeconds<2)
   throw Error('invalid fixed RGB sentinel limits');

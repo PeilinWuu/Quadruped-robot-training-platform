@@ -8,6 +8,7 @@
     "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "credentialProvider": "dashscope",
     "enableThinking": false,
+    "temperature": 0,
     "maxTokens": 256,
     "omitStore": true,
     "reasoningEffort": null
@@ -17,6 +18,17 @@
     "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "credentialProvider": "dashscope",
     "enableThinking": false,
+    "temperature": 0,
+    "maxTokens": 256,
+    "omitStore": true,
+    "reasoningEffort": null
+  },
+  "qwen3.8-max": {
+    "model": "qwen3.8-max",
+    "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "credentialProvider": "dashscope",
+    "enableThinking": false,
+    "temperature": 0,
     "maxTokens": 256,
     "omitStore": true,
     "reasoningEffort": null

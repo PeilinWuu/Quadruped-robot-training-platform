@@ -116,10 +116,11 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       const activeCredentialProvider=activeConfig.credentialProvider??'default';
       let oodGateway;
       if(OOD_CASES.includes(caseId)&&!comparison){
-        if(!oodGateways.has(caseId))oodGateways.set(caseId,createCandidateGateway(caseId,{
+        const oodKey=`${caseId}:${preset}`;
+        if(!oodGateways.has(oodKey))oodGateways.set(oodKey,createCandidateGateway(caseId,{
           config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(out,'stage3b_ood','interactive-calls','cloud'),
         }));
-        oodGateway=oodGateways.get(caseId);
+        oodGateway=oodGateways.get(oodKey);
       }
       if(pathname==='/fire-demo-api/provider-info'&&req.method==='GET')
         return send({preset,model:activeConfig.model,baseUrl:activeConfig.baseUrl,credentialProvider:activeCredentialProvider});
@@ -148,7 +149,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       }
       if(pathname==='/fire-demo-api/commander-decide'){
         if(offline||comparison&&(!commanderRun||!comparison.real))throw Error('commander calls disabled');
-        const id=run??caseId??'interactive';
+        const id=run??`${caseId??'interactive'}:${preset}`;
         if(!commanderGateways.has(id))commanderGateways.set(id,new CommanderGateway({
           nav,geometry:geometryFor(caseId),
           config:{...activeConfig,...providerTable[comparison?.modelPreset??preset],

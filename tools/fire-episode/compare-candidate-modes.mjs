@@ -47,8 +47,9 @@ if(!validMode||!['development','reserved'].includes(split)||!casePool.length||ca
  split==='development'&&args.mode==='full'&&args.cases!=='all'||
  gc&&(args.cases!=='all'||repeats!==1||maxCalls!==36||gcGroups.some(group=>!groups.includes(group)))||
  stage3b&&(args.cases!=='all'||repeats!==1||maxCalls!==36||stage3bGroups.some(group=>!groups.includes(group)))||
- stage3c&&(args.cases!=='all'||repeats!==1||maxCalls!==36||groups.length!==1||groups[0]!=='MLLM_GC'||
-  !['qwen3.7-plus','qwen3.8-flash','gpt-6.1-sol'].includes(modelPreset))||
+ stage3c&&(!['all','OOD01','OOD02'].includes(args.cases)||maxCalls!==36||groups.length!==1||groups[0]!=='MLLM_GC'||
+  (args.cases==='all'&&repeats!==1)||(args.cases==='OOD02'&&repeats<1)||
+  !['qwen3.7-plus','qwen3.8-flash','qwen3.8-max','gpt-6.1-sol'].includes(modelPreset))||
  !limit(maxCalls,1,36)||!limit(jobs,1,6)||!limit(port,1024,65535)||
  !real&&!local&&!limit(delaySeconds,1,60)||!limit(repeats,1,3)||!policyMode&&repeats!==1)
  throw Error('invalid comparison parameters');
@@ -87,8 +88,8 @@ const runs=groups.flatMap(group=>casesFor(group).flatMap(id=>Array.from({length:
 const runNames=policyMode?runs.map(run=>run.name):caseIds.flatMap(id=>groups.map(group=>`${id}-${group}`));
 const localRuns=policyMode?runs.filter(run=>localGroups.includes(run.group)).map(run=>run.name):[];
 const hybridRuns=runNames.filter(name=>name.endsWith('-H_hybrid'));
-const policyByRun=Object.fromEntries(runNames.map(name=>[name,name.endsWith('-H_hybrid')?'H_hybrid':localGroups.find(group=>name.includes('-'+group))??name.slice(name.lastIndexOf('-')+1)]));
-const maxCallsByRun=Object.fromEntries(runNames.map(name=>[name,hybridRuns.includes(name)||name.endsWith('-MLLM_GC')?2:
+const policyByRun=Object.fromEntries(runs.map(({name,group})=>[name,group]));
+const maxCallsByRun=Object.fromEntries(runNames.map(name=>[name,hybridRuns.includes(name)||name.includes('-MLLM_GC')?2:
  (full||stage3b)&&name.endsWith('-C')?8:maxCalls]));
 const providerCallBudget=runNames.filter(name=>!localRuns.includes(name)).reduce((n,name)=>n+maxCallsByRun[name],0);
 const directory=args['resume-dir']?resolve(args['resume-dir']):join(root,

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {createRgbSentinel} from './rgb-sentinel.mjs';
+import {createRgbSentinel,normalDirectiveRecovery} from './rgb-sentinel.mjs';
 import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {Navigation} from './episode-v2.mjs';
 
@@ -27,6 +27,16 @@ test('early normal triage can fill the shared 12-second report window without an
  assert.equal(trigger.triggerSimTime,2);
  const remaining=Math.max(2,Math.ceil(12-trigger.triggerSimTime));
  assert.equal(trigger.triggerSimTime+remaining,12);
+});
+
+test('two normal directives conflicting with RGB anomaly terminate unresolved without another wait',()=>{
+ const first=normalDirectiveRecovery({reason:'report-current-rgb-anomaly',commanderCalls:1,retryWaits:0});
+ assert.equal(first.kind,'retriage');
+ const second=normalDirectiveRecovery({reason:'report-current-rgb-anomaly',commanderCalls:2,retryWaits:0});
+ assert.deepEqual(second,{kind:'unresolved',stopReason:'commander-normal-conflict-with-rgb-anomaly'});
+ assert.notEqual(second.kind,'wait');
+ assert.deepEqual(normalDirectiveRecovery({reason:'report-missing-spaced-observations',commanderCalls:2,retryWaits:1}),{kind:'wait',duration:6});
+ assert.deepEqual(normalDirectiveRecovery({reason:'report-missing-spaced-observations',commanderCalls:2,retryWaits:2}),{kind:'unresolved',stopReason:'normal-directive-retry-limit:report-missing-spaced-observations'});
 });
 
 test('two-second fixed-sentinel atomic waits replay exactly in Chromium-compatible episode logs',()=>{

@@ -46,10 +46,11 @@ export function requestBody(input,config,prompt,{historyDetail='high'}={}){
   ...(config.reasoningEffort==null?{}:{reasoning_effort:config.reasoningEffort}),
   ...(config.maxTokens==null?{max_completion_tokens:config.maxCompletionTokens}:{max_tokens:config.maxTokens}),
   ...(config.enableThinking===false?{enable_thinking:false}:{}),
+  ...(Number.isFinite(config.temperature)?{temperature:config.temperature}:{}),
   response_format:{type:'json_object'}};
 }
 export function requestParameters(request){
- const fields=['reasoning_effort','max_completion_tokens','max_tokens','enable_thinking','response_format','stream','store'];
+ const fields=['reasoning_effort','max_completion_tokens','max_tokens','enable_thinking','temperature','response_format','stream','store'];
  return Object.fromEntries(fields.filter(field=>Object.hasOwn(request,field)).map(field=>[field,request[field]]));
 }
 export function parseAction(body){

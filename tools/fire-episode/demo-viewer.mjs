@@ -14,7 +14,7 @@ import {policyInput} from './protocol.mjs';
 import {makePerceptionRecord} from './perception-adapter.mjs';
 import {CASES,DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
 import {extendOodGeometry,getOodCase,OOD_CASES,OOD_VERSION,OodEpisode} from './ood-suite.mjs';
-import {createRgbSentinel,RGB_SENTINEL_DEFAULTS} from './rgb-sentinel.mjs';
+import {createRgbSentinel,normalDirectiveRecovery,RGB_SENTINEL_DEFAULTS} from './rgb-sentinel.mjs';
 import {createStoveAnomaly} from './stove-anomaly.mjs';
 import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
@@ -720,6 +720,7 @@ async function completeNormalDirective(){
   const duration=Math.max(2,Math.ceil(RGB_SENTINEL_DEFAULTS.windowSeconds-episode.time));
   await supervisedAction({type:'wait',duration},'sentinel-normal-window-completion');
  }
+ let retryWaits=0;
  while(!episode.done&&!stopRequested){
   await waitForOperator();
   if(stopRequested)break;
@@ -733,12 +734,17 @@ async function completeNormalDirective(){
    modelRun.stopReason=review.reason;
    break;
   }
-  if(review.reason==='report-current-rgb-anomaly'&&modelRun.commanderCalls.length<2){
+  const recovery=normalDirectiveRecovery({reason:review.reason,commanderCalls:modelRun.commanderCalls.length,retryWaits});
+  if(recovery.kind==='retriage'){
    modelRun.commanderReportReviews.at(-1).retriageRequired=true;
    modelRun.commanderDirective=null;
    return false;
   }
-  if(!episode.done)await supervisedAction({type:'wait',duration:6},'normal-directive-public-sampling');
+  if(recovery.kind==='unresolved'){
+   modelRun.stopReason=recovery.stopReason;
+   break;
+  }
+  if(!episode.done){retryWaits++;await supervisedAction({type:'wait',duration:recovery.duration},'normal-directive-public-sampling');}
  }
  if(!episode.done)await supervisedAction({type:'report',conclusion:'unresolved'},'normal-directive-unresolved');
  return episode.done;
@@ -757,7 +763,7 @@ async function modelBaseline(){
   injectedDelaySeconds:comparison?.delaySeconds??null,startedAt:new Date().toISOString(),calls:[],stopReason:null,infrastructureFailure:false};
  if(commander)Object.assign(modelRun,{experimentGroup:'MLLM_GC',commanderCalls:[],commanderReportReviews:[],commanderDirective:null});
  $('model-status').textContent=localMode?`${info.model} · 本地推理`:`${info.model} · 仅服务端持有凭据 · 正在采集图像`;
- if(commander&&comparison?.sentinel===true)rgbSentinel=createRgbSentinel();
+ if(commander&&comparison?.sentinel!==false)rgbSentinel=createRgbSentinel();
  await observe();
  if(Object.hasOwn(GC_MODES,selectedPolicy)){
   // Stage 3A uses the scene's public monitoring task so its report still
@@ -767,7 +773,7 @@ async function modelBaseline(){
   modelRun.goalTarget=goal;
  }
  if(commander||episode instanceof OodEpisode){
-  if(commander&&comparison?.sentinel===true)await runRgbSentinelStartup();
+  if(commander&&comparison?.sentinel!==false)await runRgbSentinelStartup();
   else await supervisedAction({type:'wait',duration:12},'initial-public-sampling');
  }
  if(commander){
@@ -874,7 +880,7 @@ async function runComparison(options){
  const group=suffix.join('-'),caseId=options.caseId??prefix;
  const caseRow=OOD_CASES.includes(caseId)?getOodCase(caseId):CASES.find(row=>row.id===caseId);
  const reserved=options.split==='reserved';
- const validRun=prefix===caseId&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6]|OOD0[12])-(?:[ABC]|MLLM_GC|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
+ const validRun=prefix===caseId&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6]|OOD0[12])-(?:[ABC]|MLLM_GC(?:-r[1-3])?|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
  const validSplit=caseRow?.split===(options.split??'development');
  const policyMode=options.policyMode??options.localMode??'cloud';
  if(!validRun||!validSplit||reserved&&(Object.hasOwn(GC_MODES,policyMode)||policyMode==='MLLM_GC')||
