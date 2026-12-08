@@ -1,8 +1,20 @@
 
+export const COMMANDER_LIMIT=2;
 export const RGB_SENTINEL_DEFAULTS = Object.freeze({threshold:550,intervalSeconds:2,windowSeconds:12,region:'full-frame'});
+export function reviewDelegatedSuppression({latestFrame,target,fixedEvidenceTarget,commanderCalls}){
+ if(latestFrame?.valid!==true||latestFrame.target!==target||!(latestFrame.visibility>=.222)||
+  latestFrame.thermal?.hotPixels!==0||latestFrame.thermal.valid===false) return {kind:'proceed'};
+ if(fixedEvidenceTarget===target){
+  const warm=latestFrame.rgb?.warmChangePixels;
+  if(!Number.isFinite(warm)||warm<0||warm>(target==='stove'?150:550)) return {kind:'proceed'};
+ }
+ return commanderCalls<COMMANDER_LIMIT
+  ?{kind:'retriage',reason:'delegate-suppress-cold-target-retriage'}
+  :{kind:'unresolved',stopReason:'delegate-suppress-cold-target-conflict'};
+}
 export function normalDirectiveRecovery({reason,commanderCalls,retryWaits}){
  if(reason==='report-current-rgb-anomaly'){
-  return commanderCalls<2?{kind:'retriage'}:{kind:'unresolved',stopReason:'commander-normal-conflict-with-rgb-anomaly'};
+  return commanderCalls<COMMANDER_LIMIT?{kind:'retriage'}:{kind:'unresolved',stopReason:'commander-normal-conflict-with-rgb-anomaly'};
  }
  if(retryWaits<2)return {kind:'wait',duration:6};
  return {kind:'unresolved',stopReason:`normal-directive-retry-limit:${reason}`};

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {createRgbSentinel,normalDirectiveRecovery} from './rgb-sentinel.mjs';
+import {createRgbSentinel,normalDirectiveRecovery,reviewDelegatedSuppression} from './rgb-sentinel.mjs';
 import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {Navigation} from './episode-v2.mjs';
 import {fixedRgbChanges} from './candidate-executor.mjs';
@@ -45,6 +45,39 @@ test('two normal directives conflicting with RGB anomaly terminate unresolved wi
  assert.notEqual(second.kind,'wait');
  assert.deepEqual(normalDirectiveRecovery({reason:'report-missing-spaced-observations',commanderCalls:2,retryWaits:1}),{kind:'wait',duration:6});
  assert.deepEqual(normalDirectiveRecovery({reason:'report-missing-spaced-observations',commanderCalls:2,retryWaits:2}),{kind:'unresolved',stopReason:'normal-directive-retry-limit:report-missing-spaced-observations'});
+});
+
+const coldFrame={valid:true,target:'tv',visibility:.222,thermal:{hotPixels:0},rgb:{warmChangePixels:550}};
+const review=(latestFrame,commanderCalls=1,overrides={})=>
+ reviewDelegatedSuppression({latestFrame,target:'tv',fixedEvidenceTarget:'tv',commanderCalls,...overrides});
+
+test('delegated suppression proceeds on a hot target',()=>{
+ assert.deepEqual(review({...coldFrame,thermal:{hotPixels:1}}),{kind:'proceed'});
+});
+
+test('first delegation conflicts with cold near-field evidence and requests a second decision',()=>{
+ assert.deepEqual(review(coldFrame),{kind:'retriage',reason:'delegate-suppress-cold-target-retriage'});
+});
+
+test('a second cold delegation ends unresolved before handing off suppression',()=>{
+ const frame={...coldFrame,target:'visual_target_1'};
+ assert.deepEqual(review(frame,2,{target:frame.target,fixedEvidenceTarget:frame.target}),
+  {kind:'unresolved',stopReason:'delegate-suppress-cold-target-conflict'});
+});
+
+test('occluded, wrong-target, or missing observations are not evidence of a cold target',()=>{
+ for(const frame of [{...coldFrame,visibility:.221},{...coldFrame,target:'stove'},{...coldFrame,valid:false},
+  {...coldFrame,thermal:null},{...coldFrame,thermal:{valid:false,hotPixels:0}},{...coldFrame,rgb:null}]){
+  assert.deepEqual(review(frame),{kind:'proceed'});
+ }
+});
+
+test('positive fixed RGB evidence prevents retriage only if that camera covers the commanded target',()=>{
+ assert.deepEqual(review({...coldFrame,rgb:{warmChangePixels:551}}),{kind:'proceed'});
+ const frame={...coldFrame,target:'stove',rgb:{warmChangePixels:151}};
+ assert.deepEqual(review(frame,1,{target:'stove',fixedEvidenceTarget:'stove'}),{kind:'proceed'});
+ assert.equal(review({...frame,rgb:{warmChangePixels:150}},1,{target:'stove',fixedEvidenceTarget:'stove'}).kind,'retriage');
+ assert.equal(review({...frame,rgb:null},1,{target:'stove',fixedEvidenceTarget:'tv'}).kind,'retriage');
 });
 
 test('two-second fixed-sentinel atomic waits replay exactly in Chromium-compatible episode logs',()=>{

@@ -31,6 +31,8 @@ test('commander sends a current public allowlist and enforces two directives per
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'commander-test-'));
  let sent=0;
  const body={choices:[{finish_reason:'stop',message:{content:'{"directive":"inspect_target","target":"tv"}'}}]};
+ const visual={directive:'delegate_suppress_visual',sensor:'fixed-rgb',point:[.82,.37]};
+ const anchor=[4.9,.8,-3.7];
  const gateway=new CommanderGateway({nav,geometry,config,traceDirectory:directory,apiKey:'unit-test-credential',
   fetchImpl:async(_,request)=>{
    sent++;
@@ -40,14 +42,24 @@ test('commander sends a current public allowlist and enforces two directives per
    assert.deepEqual(metadata.sentinel,{triggerReason:'fixed-rgb-anomaly',triggerSimTime:0,warmChangePixels:820});
    assert.equal(sections.filter(row=>row.type==='image_url'&&row.image_url.detail==='high').length,3);
    assert.ok(!sections[0].text.includes('semantic-test')&&!sections[0].text.includes('abnormal'));
-   return new Response(JSON.stringify(body));
+   if(sent===1) assert.deepEqual(metadata.map.targets.map(({id})=>id),['tv','stove']);
+   else{
+    assert.equal(metadata.proprioception.cameraTarget,'visual_target_1');
+    assert.deepEqual(metadata.map.targets.at(-1),{id:'visual_target_1',position:anchor});
+   }
+   const action=sent===1?visual:{directive:'delegate_suppress',target:'visual_target_1'};
+   return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(action)}}]}));
   }});
  try{
   assert.throws(()=>parseDirective(body,[{id:'table'}]),/unmapped/);
   assert.throws(()=>parseDirective({choices:[{finish_reason:'stop',message:{content:
    '{"directive":"delegate_suppress","target":"tv","duration":5}'}}]},[{id:'tv'}]),/invalid/);
-  assert.deepEqual((await gateway.decide(input)).action,{directive:'inspect_target',target:'tv'});
-  assert.equal((await gateway.decide(input)).ok,true);
+  assert.throws(()=>gateway.cleanInput({...input,visualTargetAnchor:anchor}),/invalid public visual target anchor/);
+  assert.deepEqual((await gateway.decide(input)).action,visual);
+  act(e,{type:'wait',duration:2});
+  const current=imageInput(e);
+  const near={...input,...current,proprioception:{...current.proprioception,cameraTarget:'visual_target_1'},visualTargetAnchor:anchor};
+  assert.deepEqual((await gateway.decide(near)).action,{directive:'delegate_suppress',target:'visual_target_1'});
   await assert.rejects(gateway.decide(input),/episode request budget/);
   assert.equal(sent,2);
  }finally{fs.rmSync(directory,{recursive:true,force:true});}
@@ -102,6 +114,27 @@ test('OOD03 starts without a fire target, registers only a depth-projected publi
  act(episode,{type:'report',conclusion:'unresolved'});
  const replayed=replayCandidates(episode.export(),nav,geometry,OodEpisode);
  assert.deepEqual(replayed.state(),episode.state());assert.deepEqual(replayed.visualTargetRegistration,registration);
+});
+test('a visual target can be relocalized before suppression with exact navigation and heading replay',()=>{
+ const {config,seed}=getOodCase('OOD03'),episode=new OodEpisode(nav,geometry,config,seed,'visual-relocalization');
+ const register=(anchor,replace)=>{
+  const samples=[anchor,[anchor[0]+.1,anchor[1],anchor[2]],[anchor[0],anchor[1],anchor[2]+.1]];
+  episode.registerVisualTarget({id:'visual_target_1',anchor,samples,visibleByCell:geometry.cells.map(()=>[0,1,2])},{replace});
+ };
+ const target='visual_target_1',work=()=>episode.candidates().candidates.find(c=>c.target===target&&c.role==='work');
+ register([4.3,.95,-4.1],false);
+ assert.ok(act(episode,{type:'moveTo',viewpoint:work().id}).ok);
+ const heading=episode.proprioception().heading;
+ const corrected=[5.3,.95,-3.1];
+ register(corrected,true);
+ assert.notEqual(episode.proprioception().heading,heading);
+ assert.deepEqual(work().lookAt,corrected);
+ assert.ok(act(episode,{type:'moveTo',viewpoint:work().id}).ok);
+ act(episode,{type:'report',conclusion:'unresolved'});
+ const log=episode.export(),restored=replayCandidates(log,nav,geometry,OodEpisode);
+ assert.equal(log.final.outcome.resourceUsed,0);
+ assert.deepEqual(restored.state(),episode.state());
+ assert.deepEqual(restored.events,log.events);
 });
 test('OOD03 spatial treatment scoring accepts an accurate projected anchor and penalizes a spatial miss',()=>{
  const {config,seed}=getOodCase('OOD03');

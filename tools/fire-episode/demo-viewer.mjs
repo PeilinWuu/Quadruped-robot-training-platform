@@ -14,7 +14,7 @@ import {policyInput} from './protocol.mjs';
 import {makePerceptionRecord} from './perception-adapter.mjs';
 import {CASES,DEVELOPMENT,getCase,SUITE_VERSION} from './suite.mjs';
 import {extendOodGeometry,getOodCase,OOD_CASES,OOD_VERSION,OodEpisode} from './ood-suite.mjs';
-import {createRgbSentinel,normalDirectiveRecovery,RGB_SENTINEL_DEFAULTS} from './rgb-sentinel.mjs';
+import {COMMANDER_LIMIT,createRgbSentinel,normalDirectiveRecovery,reviewDelegatedSuppression,RGB_SENTINEL_DEFAULTS} from './rgb-sentinel.mjs';
 import {createStoveAnomaly} from './stove-anomaly.mjs';
 import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
@@ -686,7 +686,7 @@ async function supervisedAction(action,source,review=null){
  return step.result;
 }
 async function commandTriage(){
- for(let attempt=0;attempt<2&&!episode.done&&!stopRequested;attempt++){
+ while(modelRun.commanderCalls.length<COMMANDER_LIMIT&&!episode.done&&!stopRequested){
   const input=currentPolicyInput(),turn=observer.begin(input);
   const captureTick=episode.tick,started=performance.now();
   $('model-status').textContent='正在请求语义裁决';
@@ -695,6 +695,7 @@ async function commandTriage(){
   try{
    const response=await fetch(modelApi('commander-decide'),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({episodeId:episode.id,proprioception:input.proprioception,packets:input.packets,map:input.map,
+     visualTargetAnchor:episode.visualTargetRegistration?.anchor,
      sentinel:{triggerReason:modelRun.triggerReason,triggerSimTime:modelRun.triggerSimTime,
       warmChangePixels:modelRun.sentinelTrigger?.warmChangePixels??null}})});
    if(!response.ok)throw Error('语义指挥官 HTTP '+response.status+' '+await response.text());
@@ -722,7 +723,7 @@ async function commandTriage(){
     reference:reference?.pose===JSON.stringify(packet.pose)?reference.pixels:null});
    if(!projected.ok){modelRun.stopReason=`visual-target-backprojection:${projected.reason}`;observer.executed(turn,{ok:false,reason:modelRun.stopReason});return;}
    const registration=visualTargetRegistration({anchor:projected.anchor,geometry:episode.geometry,depthGeometry,opaqueBoxes:depthBoxes()});
-   episode.registerVisualTarget(registration);refreshCandidates();
+   episode.registerVisualTarget(registration,{replace:Boolean(episode.visualTargetRegistration)});refreshCandidates();
    modelRun.visualLocalization={sensor:reply.action.sensor,point:[...reply.action.point],anchor:[...projected.anchor],
     sampledPoint:projected.sampledPoint??reply.action.point,method:projected.method??'commanded-pixel',
     depth:projected.depth,captureTick:packet.tick,stableSamples:projected.stableSamples,target:'visual_target_1'};
@@ -731,7 +732,7 @@ async function commandTriage(){
    await observe();
   }
   if(directive==='inspect_target'){
-   if(attempt===1){modelRun.stopReason='commander-inspection-budget';observer.executed(turn,{ok:false,reason:'commander-inspection-budget'});return;}
+   if(modelRun.commanderCalls.length>=COMMANDER_LIMIT){modelRun.stopReason='commander-inspection-budget';observer.executed(turn,{ok:false,reason:'commander-inspection-budget'});return;}
    observer.executing(turn,{type:'survey',targets:[target]},'commander');
    const result=await supervisedAction({type:'survey',targets:[target]},'commander-inspection');
    observer.executed(turn,result);
@@ -739,18 +740,37 @@ async function commandTriage(){
    continue;
   }
   modelRun.goalTarget=target;
-  modelRun.commanderDirective=directive;
+  const cameraTarget=episode.proprioception().cameraTarget;
   const handoff=directive==='delegate_suppress'?delegateHandoffAction({target,
-   canWork:goal=>episode.canSuppress(goal),candidates:episode.candidates().candidates}):
-   episode.proprioception().cameraTarget!==target?{type:'survey',targets:[target]}:null;
+   canWork:goal=>({ok:cameraTarget===goal&&episode.canSuppress(goal).ok}),candidates:episode.candidates().candidates}):
+   cameraTarget!==target?{type:'survey',targets:[target]}:null;
+  let handoffResult=null;
   if(handoff){
    observer.executing(turn,handoff,'commander');
-   const result=await supervisedAction(handoff,handoff.type==='moveTo'?'goal-handoff-work':'goal-handoff-observation');
-   observer.executed(turn,result);
-   if(!result.ok){modelRun.commanderDirective=null;modelRun.stopReason=result.reason;return;}
-  }else{
-   observer.executed(turn,{ok:true,reason:directive==='delegate_suppress'?'handoff-to-gc-gru':'normal-clearance-handed-off'});
+   handoffResult=await supervisedAction(handoff,handoff.type==='moveTo'?'goal-handoff-work':'goal-handoff-observation');
+   if(!handoffResult.ok){
+    observer.executed(turn,handoffResult);
+    modelRun.stopReason=handoffResult.reason;
+    return;
+   }
   }
+  if(episode.done||stopRequested)return;
+  if(directive==='delegate_suppress'){
+   const latestFrame=publicFrames.at(-1),commanderCalls=modelRun.commanderCalls.length;
+   const review=reviewDelegatedSuppression({latestFrame,target,fixedEvidenceTarget:fixedEvidenceTarget(),commanderCalls});
+   if(review.kind!=='proceed'){
+    modelRun.commanderDirective=null;
+    const reason=review.reason??review.stopReason;
+    modelRun.commanderReportReviews.push({tick:latestFrame.tick,target,commanderCalls,ok:false,reason,
+     retriageRequired:review.kind==='retriage'});
+    observer.executed(turn,{ok:false,reason});
+    if(review.kind==='retriage')continue;
+    modelRun.stopReason=review.stopReason;
+    return;
+   }
+  }
+  modelRun.commanderDirective=directive;
+  observer.executed(turn,handoffResult??{ok:true,reason:directive==='delegate_suppress'?'handoff-to-gc-gru':'normal-clearance-handed-off'});
   return;
  }
 }
@@ -836,12 +856,12 @@ async function modelBaseline(){
   else await supervisedAction({type:'wait',duration:12},'initial-public-sampling');
  }
  if(commander){
-  for(let triage=0;triage<2&&!episode.done&&!stopRequested;triage++){
+  while(modelRun.commanderCalls.length<COMMANDER_LIMIT&&!episode.done&&!stopRequested){
    await commandTriage();
    if(modelRun.commanderDirective==='normal_clearance'){
     const complete=await completeNormalDirective();
     if(complete||episode.done||stopRequested)break;
-    if(modelRun.commanderDirective===null&&triage<1)continue;
+    if(modelRun.commanderDirective===null&&modelRun.commanderCalls.length<COMMANDER_LIMIT)continue;
    }
    if(modelRun.commanderDirective!=='delegate_suppress'&&modelRun.commanderDirective!=='normal_clearance'&&!episode.done){
     modelRun.stopReason??=stopRequested?'operator-stop':'commander-unresolved';

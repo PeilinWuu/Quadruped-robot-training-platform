@@ -21,6 +21,8 @@ const reasonMap={
   'report-target-surface-not-observable':['warn','⛔ 安全护栏拦截：当前视角看不到目标表面'],
   'report-surface-warming':['warn','⛔ 安全护栏拦截：目标温度仍在上升（疑似复燃）'],
   'commander-normal-conflict-with-rgb-anomaly':['err','⚠️ 指挥官两次判正常但与监控异常冲突，已安全中止为未确认'],
+  'delegate-suppress-cold-target-retriage':['warn','近距观测未见异常，已暂停喷射并提交指挥官二次复核'],
+  'delegate-suppress-cold-target-conflict':['warn','复核后近距观测仍与处置指令冲突，本回合未喷射，以未确认结束'],
   'handoff-to-gc-gru':['ok','✅ 已将目标移交本地 GC-GRU 毫秒级闭环执行'],
   'normal-clearance-handed-off':['ok','✅ 已交由本地补满 12 秒正常观察窗并复核结案'],
   'commander-inspection-budget':['warn','⚠️ 指挥官近距核查次数已达上限'],
@@ -49,6 +51,11 @@ function describeDecision(t){
   if(r.error)return ['本轮决策请求失败',`原因：${r.error}`];
   const a=r.action;
   if(!a)return ['收到响应，但未解析出合法动作','请在下方「开发者审计与原始 JSON」查看原始返回内容。'];
+  const executionReason=t.execution?.result?.reason;
+  if(executionReason==='delegate-suppress-cold-target-retriage'||executionReason==='delegate-suppress-cold-target-conflict'){
+   const target=a.target??t.visualLocalization?.target;
+   return [`近距复核「${targetName(target)}」`,reasonMap[executionReason][1]];
+  }
   if(a.directive==='delegate_suppress_visual'){
    const point=a.point.map(v=>v.toFixed(3)).join(', '),anchor=t.visualLocalization?.anchor;
    return ['指挥官视觉定位',anchor?

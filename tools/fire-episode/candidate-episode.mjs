@@ -25,9 +25,10 @@ export class CandidateEpisode extends ThermalEpisode {
  proprioception(){return {...super.proprioception(),cameraTarget:this.cameraTarget};}
  canSuppress(target){return workEligibility(this.nav,this.geometry,this.robot,target,this.screenPresent);}
  treatmentHits(target){return this.abnormal&&target===this.target&&this.time>=this.sourceOnset;}
- registerVisualTarget(registration){
+ registerVisualTarget(registration,{replace=false}={}){
   const {id,anchor,samples,visibleByCell}=registration??{};
-  if(id!=='visual_target_1'||Object.hasOwn(this.geometry.targets,id)||this.visualTargetRegistration||
+  if(this.done||this.pending||id!=='visual_target_1'||
+   (replace?this.visualTargetRegistration?.id!==id:Object.hasOwn(this.geometry.targets,id))||
    !Array.isArray(anchor)||anchor.length!==3||!anchor.every(Number.isFinite)||
    !Array.isArray(samples)||samples.length<3||samples.length>64||samples.some(point=>!Array.isArray(point)||point.length!==3||!point.every(Number.isFinite))||
    !Array.isArray(visibleByCell)||visibleByCell.length!==this.geometry.cells.length||
@@ -37,7 +38,11 @@ export class CandidateEpisode extends ThermalEpisode {
   this.geometry={...this.geometry,targets:{...this.geometry.targets,[id]:{position:[...anchor],samples:copy(samples)}},
    cells:this.geometry.cells.map((cell,index)=>({...cell,visible:{...cell.visible,[id]:copy(visibleByCell[index])}}))};
   this.visualTargetRegistration=row;
-  this.catalogCache=null;this.event('visual-target-registered',{registration:row});return {ok:true,reason:'visual-target-registered',target:id};
+  this.catalogCache=null;
+  if(replace&&this.cameraTarget===id)this.navigationArrived({target:id});
+  const reason=replace?'visual-target-relocalized':'visual-target-registered';
+  this.event(reason,{registration:row});
+  return {ok:true,reason,target:id};
  }
  navigationArrived(p){this.cameraTarget=p.target;const target=this.geometry.targets[p.target].position;this.heading=Math.atan2(-(target[2]-this.robot[1]),target[0]-this.robot[0]);}
  command(action){
@@ -104,12 +109,13 @@ export function replayCandidates(log,nav,geometry=log.candidateGeometry,EpisodeC
  if(log.schema!=='fire-episode-candidates-v1'||log.navigationSourceSha256!==nav.data.sourceSha256||JSON.stringify(geometry)!==JSON.stringify(log.candidateGeometry))throw Error('candidate replay geometry mismatch');
  const e=new EpisodeClass(nav,geometry,log.config,log.seed,log.runId);
  for(const event of log.events){
-  if(!['command','decision-delay','observe','task-cancelled','visual-target-registered'].includes(event.type))continue;
+  if(!['command','decision-delay','observe','task-cancelled','visual-target-registered','visual-target-relocalized'].includes(event.type))continue;
   while(e.tick<event.tick&&!e.done)e.step();if(e.tick!==event.tick)throw Error('candidate replay event time mismatch');
   if(event.type==='command')e.command(event.action);
   if(event.type==='decision-delay')e.elapse(event.seconds);
   if(event.type==='task-cancelled')e.cancelPending(event.reason);
-  if(event.type==='visual-target-registered')e.registerVisualTarget(event.registration);
+  if(event.type==='visual-target-registered'||event.type==='visual-target-relocalized')
+   e.registerVisualTarget(event.registration,{replace:event.type==='visual-target-relocalized'});
   if(event.type==='observe')e.recordObservation(event.observationIndices.map(i=>log.observations[i]));
  }
  while(e.tick<log.final.tick&&!e.done)e.step();
