@@ -12,6 +12,7 @@ export const GC_MODES=Object.freeze({
  GC_yolo_all:'gc_gru_yolo_all',GC_tv_slots:'gc_reference_tv_slots',
 });
 export const TV_SLOT_ACTIONS=Object.freeze([0,2,4,6,7,8,9,10]);
+export function gcDirectiveMasksAction(index,directive){return directive==='delegate_suppress'&&(index===4||index===5);}
 export const LOCAL_MODES=Object.freeze({L_reactive:'mlp_reactive',L_mlp:'mlp_ledger',L_gru:'gru_pixel',L_yolo:'gru_pixel_yolo',H_hybrid:'gru_pixel_yolo',...GC_MODES});
 export function hybridEscalationReason(selected,metadata,input,{used=0,maxCalls=2,escalatedTargets=[]}={}){
  if(used>=maxCalls)return null;

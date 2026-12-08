@@ -20,9 +20,9 @@ import {createObserver} from './observer.mjs';
 import {LocalTaskRuntime} from './local-task-runtime.mjs';
 import {FEATURE_NAMES,actionIndex,extractPublicFeatures,extractReactiveFeatures,extractYoloFeatures,legalMask,maskAndDecodeAction,removeTemporalFeatures} from './policy-training/features.mjs';
 import {demonstrate} from './policy-training/public-demonstrator.mjs';
-import {selectLegalPrediction,choosePolicyReply,LOCAL_MODES,GC_MODES,TV_SLOT_ACTIONS} from './local-policy-protocol.mjs';
+import {selectLegalPrediction,choosePolicyReply,LOCAL_MODES,GC_MODES,TV_SLOT_ACTIONS,gcDirectiveMasksAction} from './local-policy-protocol.mjs';
 import {GC_ACTIONS,GC_FEATURE_NAMES,decodeGcAction,extractGoalConditionedFeatures} from './policy-training/gc-features.mjs';
-import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,thermalPixels,fixedRgbChanges,candidateVerificationStatus} from './candidate-executor.mjs';
+import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,thermalPixels,fixedRgbChanges,candidateVerificationStatus} from './candidate-executor.mjs';
 import {createVolume} from './volume.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
@@ -406,7 +406,7 @@ function drawVisualSelection(){
 function renderLog(){
  const names={visualMove:'图像选点移动',moveTo:'移动',suppress:'模拟处置',wait:'等待复核',report:'提交结论'};
  $('log').textContent=(policy?.decisions??[]).map(d=>`${(d.tick*.05).toFixed(2)}s ${names[d.action.type]??d.action.type} ${d.action.viewpoint??d.action.conclusion??''}\n${d.reason}`).join('\n\n')||episode.events.filter(e=>e.type==='action-result').map(e=>`${e.simTime.toFixed(2)}s ${e.action}: ${e.reason}`).join('\n');$('log').scrollTop=$('log').scrollHeight;
- if(episode.done){const o=episode.outcome,labels={controlled:'完成处置与复核',normal:'正常用火，无需处置',unresolved:'证据不足，未确认',timeout:'回合超时'};$('outcome').textContent=`${o.success?'通过':'未通过'} · ${labels[o.conclusion]??o.conclusion}\n仿真用时 ${episode.time.toFixed(2)} 秒 / 资源 ${o.resourceUsed.toFixed(2)}\n${o.verified?'已取得间隔复核证据':o.normalVerified?'已取得两次固定监控证据':'当前证据不足'}`;}
+ if(episode.done){const o=episode.outcome,labels={controlled:'完成处置与复核',normal:'正常用火，无需处置',unresolved:'证据不足，未确认',timeout:'回合超时'};$('outcome').dataset.status=o.success?'pass':'fail';$('outcome').textContent=`${o.success?'✅ 通过':'❌ 未通过'} · ${labels[o.conclusion]??o.conclusion}\n仿真用时 ${episode.time.toFixed(2)} 秒 / 消耗资源 ${o.resourceUsed.toFixed(2)}\n${o.verified?'已取得间隔复核证据':o.normalVerified?'已取得两次固定监控证据':'当前证据不足'}`;}else{$('outcome').removeAttribute('data-status');}
 }
 async function manualAct(action){const tick=episode.tick;const result=await act(action);const receipt=structuredClone(episode.lastResult??result);actionHistory.push({tick,action:structuredClone(action),result:receipt});policySteps.push({tick,action:structuredClone(action),source:'operator',result:receipt});return result;}
 async function act(action,{onProgress=null,progressTicks=20}={}){
@@ -432,9 +432,24 @@ async function callLocalExecutor(action,options={}){
  const plansEnabled=episode instanceof CandidateEpisode&&!isVisual()&&candidateGroup!=='A';
  if(plansEnabled&&(PLAN_ACTIONS.includes(action.type)||action.type==='wait'&&action.duration>=4)){
   const earlier=lastPackets.length?{tick:lastPackets[0].tick,packets:lastPackets}:null;
+  const coolingWait=action.type==='wait'&&actionHistory.some(row=>row.result?.used>0||
+   row.result?.steps?.some(step=>step.action.type==='suppress'&&step.result?.used>0));
+  const adaptive=modelActive&&modelRun?.commanderDirective==='delegate_suppress'&&
+   (action.type==='suppressAndVerify'||coolingWait);
+  const onPublicObservation=adaptive?({phase,elapsedSeconds,steps})=>{
+   // The outer plan is recorded only after it finishes. Include its actual primitive receipts now.
+   const history=phase==='suppressAndVerify'?[...actionHistory,...steps]:actionHistory;
+   const review=reviewCandidateReport({conclusion:'controlled',captureTick:episode.tick,frames:publicFrames,
+    history,initialTarget:fixedEvidenceTarget()});
+   if(review.ok)return {stop:true,reason:'public-controlled-review-ready'};
+   if(phase==='suppressAndVerify'&&publicThermalNeedsRepeat({target:action.target,elapsedSeconds,
+    resources:episode.proprioception().resources,frames:publicFrames.slice(-3)}))
+    return {stop:true,reason:'public-thermal-remains-hot'};
+   return null;
+  }:undefined;
   const plan=await executeCandidatePlan({action,proprioception:()=>episode.proprioception(),
    getCandidates:()=>episode.candidates().candidates,canWork:target=>episode.canSuppress(target),targets:candidateCatalog.targets,
-   act:primitive=>act(primitive,{onProgress}),observe,cancelled:()=>cancelRequested});
+   act:primitive=>act(primitive,{onProgress}),observe,cancelled:()=>cancelRequested,onPublicObservation});
   surveyViews=[...(earlier?[earlier]:[]),...plan.views].filter(v=>v.tick<lastPackets[0]?.tick).slice(-2);
   receipt={ok:plan.ok,reason:plan.reason,action:action.type,steps:plan.steps,observationTicks:plan.views.map(v=>v.tick)};
  }else{
@@ -555,7 +570,7 @@ function beginModelRequest(input,indices){
     const r=await fetch('/fire-demo-api/local-policy-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant,sequence})});
     if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
     const raw=await r.json();
-    const decode=goalConditioned?(index,input)=>modelRun?.commanderDirective==='delegate_suppress'&&index===5?
+    const decode=goalConditioned?(index,input)=>gcDirectiveMasksAction(index,modelRun?.commanderDirective)?
      null:decodeGcAction(index,input,goal):
      selectedPolicy==='GC_tv_slots'?(index,input)=>TV_SLOT_ACTIONS.includes(index)?maskAndDecodeAction(index,input):null:
      maskAndDecodeAction;
@@ -681,16 +696,25 @@ async function commandTriage(){
   await observe();
   const {directive,target}=reply.action;
   if(directive==='inspect_target'){
-   if(attempt===1){modelRun.stopReason='commander-inspection-budget';return;}
+   if(attempt===1){modelRun.stopReason='commander-inspection-budget';observer.executed(turn,{ok:false,reason:'commander-inspection-budget'});return;}
+   observer.executing(turn,{type:'survey',targets:[target]},'commander');
    const result=await supervisedAction({type:'survey',targets:[target]},'commander-inspection');
+   observer.executed(turn,result);
    if(!result.ok){modelRun.stopReason=result.reason;return;}
    continue;
   }
   modelRun.goalTarget=target;
   modelRun.commanderDirective=directive;
-  if(episode.proprioception().cameraTarget!==target){
-   const result=await supervisedAction({type:'survey',targets:[target]},'goal-handoff-observation');
+  const handoff=directive==='delegate_suppress'?delegateHandoffAction({target,
+   canWork:goal=>episode.canSuppress(goal),candidates:episode.candidates().candidates}):
+   episode.proprioception().cameraTarget!==target?{type:'survey',targets:[target]}:null;
+  if(handoff){
+   observer.executing(turn,handoff,'commander');
+   const result=await supervisedAction(handoff,handoff.type==='moveTo'?'goal-handoff-work':'goal-handoff-observation');
+   observer.executed(turn,result);
    if(!result.ok){modelRun.commanderDirective=null;modelRun.stopReason=result.reason;return;}
+  }else{
+   observer.executed(turn,{ok:true,reason:directive==='delegate_suppress'?'handoff-to-gc-gru':'normal-clearance-handed-off'});
   }
   return;
  }

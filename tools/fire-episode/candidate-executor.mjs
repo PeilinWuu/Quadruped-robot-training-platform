@@ -7,6 +7,20 @@ export function legacyProposalExpired(action,ageTicks,group){
  return action.type==='suppress'&&ageTicks>600||group==='A'&&action.type==='report'&&ageTicks>40;
 }
 
+export function delegateHandoffAction({target,canWork,candidates}){
+ if(canWork(target).ok)return null;
+ // The planner ranks reachable work candidates for each target.
+ const work=candidates.find(candidate=>candidate.target===target&&candidate.role==='work');
+ return work?{type:'moveTo',viewpoint:work.id}:{type:'survey',targets:[target]};
+}
+
+export function publicThermalNeedsRepeat({target,elapsedSeconds,resources,frames}){
+ if(elapsedSeconds<4||resources<1||frames.length!==3)return false;
+ return frames.every((frame,i)=>frame.valid&&frame.target===target&&frame.visibility>=.222&&
+  frame.thermal?.hotPixels>0&&Number.isFinite(frame.thermal.peakRelative)&&
+  (i===0||(frame.tick===frames[i-1].tick+40&&frame.thermal.peakRelative>=frames[i-1].thermal.peakRelative)));
+}
+
 function boundView(packets,tick){
  if(packets?.length!==3||packets.some((p,i)=>p.sensorId!==SENSOR_IDS[i]||p.tick!==tick||p.simTime!==tick*.05))
   throw Error('candidate executor requires synchronized current sensor packets');
@@ -14,7 +28,7 @@ function boundView(packets,tick){
 }
 
 // Movement and time always go through the same primitive command path as replay.
-export async function executeCandidatePlan({action,proprioception,getCandidates,canWork,act,observe,targets,cancelled=()=>false}){
+export async function executeCandidatePlan({action,proprioception,getCandidates,canWork,act,observe,targets,cancelled=()=>false,onPublicObservation}){
  const invalid=validateAction(action,targets?{targets}:undefined);
  if(invalid)return {ok:false,reason:invalid,action:action?.type,steps:[],views:[]};
  if(action.type==='survey')return executeSurvey({targets:action.targets,allowedTargets:targets?.map(target=>target.id),getCandidates,move:act,observe,cancelled,ended:()=>proprioception().done});
@@ -28,9 +42,22 @@ export async function executeCandidatePlan({action,proprioception,getCandidates,
   return interrupted()??(result?.ok?null:result?.reason??'primitive-failed');
  };
  const sample=async()=>views.push(boundView(await observe(),proprioception().tick));
+ const sampleWindow=async(seconds,completeReason)=>{
+  for(let elapsed=0;elapsed<seconds;){
+   const duration=Math.min(2,seconds-elapsed);
+   const failure=await run({type:'wait',duration});
+   if(failure)return receipt(false,failure);
+   await sample();
+   elapsed+=duration;
+   const decision=await onPublicObservation({phase:action.type,elapsedSeconds:elapsed,view:views.at(-1),steps});
+   if(decision?.stop)return receipt(true,decision.reason);
+  }
+  return receipt(true,completeReason);
+ };
  let reason=interrupted();
  if(reason)return receipt(false,reason);
  if(action.type==='wait'){
+  if(onPublicObservation)return sampleWindow(action.duration,'observation-window-complete');
   // A single wait can gather both the intermediate and the final evidence.
   const middle=Math.floor(action.duration/2);
   for(const duration of [middle,action.duration-middle]){
@@ -55,6 +82,7 @@ export async function executeCandidatePlan({action,proprioception,getCandidates,
  reason=await run({type:'suppress',target,duration});
  if(reason)return receipt(false,reason);
  await sample();
+ if(onPublicObservation)return sampleWindow(verifySeconds,'suppression-verification-window-complete');
  // Keep the immediate post-treatment frame and a second frame two seconds before the end.
  for(const seconds of [verifySeconds-2,2]){
   reason=await run({type:'wait',duration:seconds});

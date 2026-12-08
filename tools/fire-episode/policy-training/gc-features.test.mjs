@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import {selectLegalPrediction} from '../local-policy-protocol.mjs';
+import {gcDirectiveMasksAction,selectLegalPrediction} from '../local-policy-protocol.mjs';
 import {
  GC_ACTIONS,GC_FEATURE_NAMES,GC_FEATURE_SCHEMA,GC_YOLO_FEATURE_NAMES,decodeGcAction,
  extractGoalConditionedFeatures,gcActionIndex,gcLegalMask,
@@ -29,6 +29,17 @@ const fixture = () => ({
 });
 const row = (input,goal='tv',options) => extractGoalConditionedFeatures(input,goal,options);
 const field = (vector,name) => vector[GC_FEATURE_NAMES.indexOf(name)];
+
+test('delegation selects the next legal GC action when long wait and normal rank highest',()=>{
+ const input=fixture(),raw={probabilities:[0,0,.2,.1,.4,.3,0,0]};
+ const choose=directive=>selectLegalPrediction(raw,input,
+  index=>gcDirectiveMasksAction(index,directive)?null:decodeGcAction(index,input,'tv'),{actions:GC_ACTIONS,unresolved:7});
+ assert.equal(choose(null).action.duration,12);
+ const choice=choose('delegate_suppress');
+ assert.equal(choice.action.type,'suppressAndVerify');
+ assert.deepEqual(choice.probabilities.slice(4,6),[0,0]);
+ assert.ok(choice.probabilities[3]>0);
+});
 
 test('GC schema names and actions match the model contract and exclude world pose and object slots',()=>{
  const schema = JSON.parse(fs.readFileSync(new URL('./gc-schema.json',import.meta.url)));

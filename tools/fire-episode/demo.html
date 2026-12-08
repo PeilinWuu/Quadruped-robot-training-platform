@@ -1,55 +1,281 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>火情案例 · 实时演示</title><link rel="stylesheet" href="./observer.css"><link rel="stylesheet" href="./demo.css"></head>
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>室内火情四足机器人 · 智能响应工作台</title>
+ <link rel="stylesheet" href="./observer.css">
+ <link rel="stylesheet" href="./demo.css">
+</head>
 <body>
-<header><div><span class="eyebrow">INDOOR FIRE RESPONSE / LIVE DEMO</span><h1>火情案例 · 实时演示</h1><p>看见机器人怎样观察、行动，再确认每一步的依据。</p></div><span class="badge" id="observer-stage">正在载入</span></header>
-<div class="command-bar">
- <label>开发情景 <select id="scenario" aria-label="开发情景"></select></label>
- <label>位置策略 <select id="navigation-mode" aria-label="位置策略"><option value="dynamic" selected>动态候选导航（支持多目标调查与闭环复核）</option><option value="visual">模型自主选点导航</option><option value="fixed">固定点位对照</option></select></label>
- <label id="candidate-group-wrap">策略组 <select id="candidate-group" aria-label="候选策略组"><option value="C" selected>C · 闭环技能 + 公开像素摘要（默认）</option><option value="B">B · 闭环技能 + 核验就绪度</option><option value="A">A · 原子动作基线</option></select></label>
- <label>模型 <select id="model-provider" aria-label="模型供应商"><option value="qwen3.7-plus">Qwen3.7-Plus · DashScope 直连</option><option value="qwen3.8-flash">Qwen3.8-Flash · DashScope 直连</option><option value="qwen3.8-max">Qwen3.8-Max · 稳定默认</option><option value="gpt-6.1-sol">GPT-6.1-Sol · 中转</option></select></label>
- <label>策略执行 <select id="policy-mode" aria-label="策略执行模式"><option value="cloud" selected>远端大模型</option><option value="MLLM_GC">MLLM 指挥官 + GC-GRU（推荐演示）</option><option value="L_reactive">本地 · 纯当前帧 MLP</option><option value="L_mlp">本地 · 单帧显式账本 MLP</option><option value="L_gru">本地 · 像素 GRU</option><option value="L_yolo">本地 · 像素 + YOLO GRU</option><option value="H_hybrid">快慢协同 · 低置信度升级 C 组</option><option value="GC_all">本地 GC-GRU · 双目标训练</option><option value="GC_tv_only">本地 GC-GRU · 仅电视训练</option><option value="GC_stove_only">本地 GC-GRU · 仅灶台训练</option><option value="GC_yolo_all">本地 GC-GRU · 双目标 + YOLO</option></select></label>
- <label>热响应 <select id="engine" aria-label="热响应版本"><option value="continuous">连续热响应</option><option value="v2">V2 基线</option></select></label><button id="script-run">运行脚本对照</button><button id="pause-scene">暂停仿真</button><button id="stop-script" disabled>结束脚本</button><button class="primary" id="model-run">运行模型闭环</button><button id="pause-model" disabled>每步后暂停</button><button id="step-model" disabled>执行下一步</button><button id="stop-model" disabled>结束本回合</button>
- <label>速度 <select id="speed"><option value="1" selected>1×</option><option value="4">4×</option><option value="10">10×</option></select></label>
- <button id="reset">重置</button>
+<header class="topbar">
+ <div class="topbar-brand">
+  <span class="eyebrow">QUADRUPED FIRE RESPONSE</span>
+  <h1>室内火情自主响应工作台</h1>
+ </div>
+ <div class="topbar-controls">
+  <label class="ctrl"><span>测试场景</span><select id="scenario" aria-label="开发情景"></select></label>
+  <label class="ctrl"><span>运行模式</span>
+   <select id="policy-mode" aria-label="策略执行模式">
+    <optgroup label="推荐主系统">
+     <option value="MLLM_GC" selected>MLLM 指挥官 + 本地 GC-GRU（推荐）</option>
+    </optgroup>
+    <optgroup label="纯本地训练模型（0 云端调用）">
+     <option value="GC_all">本地目标条件化 GC-GRU（双目标）</option>
+     <option value="GC_yolo_all">本地 GC-GRU + YOLO 融合</option>
+     <option value="GC_tv_only">跨物体零样本 · 仅电视训练 GC-GRU</option>
+     <option value="GC_stove_only">跨物体零样本 · 仅灶台训练 GC-GRU</option>
+     <option value="L_gru">阶段二 · 像素 GRU</option>
+     <option value="L_yolo">阶段二 · 像素 + YOLO GRU</option>
+     <option value="L_mlp">消融 · 单帧显式账本 MLP</option>
+     <option value="L_reactive">消融 · 纯当前帧无记忆 MLP</option>
+    </optgroup>
+    <optgroup label="云端与协同对照">
+     <option value="cloud">纯云端大模型（按策略组 A/B/C）</option>
+     <option value="H_hybrid">快慢协同 · 低置信度升级云端</option>
+    </optgroup>
+   </select>
+  </label>
+  <label class="ctrl"><span>云端模型</span>
+   <select id="model-provider" aria-label="模型供应商">
+    <option value="qwen3.8-max" selected>Qwen3.8-Max · 默认稳定</option>
+    <option value="qwen3.7-plus">Qwen3.7-Plus · DashScope</option>
+    <option value="qwen3.8-flash">Qwen3.8-Flash · 极速</option>
+    <option value="gpt-6.1-sol">GPT-6.1-Sol · 中转基线</option>
+   </select>
+  </label>
+  <label class="ctrl ctrl-compact"><span>倍速</span>
+   <select id="speed" aria-label="仿真速度"><option value="1" selected>1×</option><option value="4">4×</option><option value="10">10×</option></select>
+  </label>
+ </div>
+ <div class="topbar-actions">
+  <button class="primary" id="model-run">运行闭环</button>
+  <button id="pause-model" disabled>每步暂停</button>
+  <button id="step-model" disabled>单步</button>
+  <button class="danger-ghost" id="stop-model" disabled>停止</button>
+  <button id="reset">重置</button>
+  <span class="badge" id="observer-stage">正在载入</span>
+ </div>
+</header>
+
+<div class="subbar">
+ <span id="service-status" class="service-status" role="status">正在连接本地服务…</span>
+ <span id="live-status" class="subbar-hint">3D 视角仅作展示 · 模型只读取下方三路真实传感器</span>
 </div>
-<p id="service-status" class="service-status" role="status">正在连接本地服务…</p>
+
 <main>
  <section class="scene-column">
-  <section class="panel spectator"><div class="camera-title"><strong>3D 自由展示视角</strong><div><button id="orbit-reset">恢复展示视角</button><button id="orbit-robot">定位机器狗</button></div></div><canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="3D 自由展示画面"></canvas><p id="live-spectator-caption" class="camera-caption">左键拖动旋转 · 右键 / Shift 拖动平移 · 滚轮缩放</p><p class="camera-caption">左键拖动旋转 · 右键 / Shift 拖动平移 · 滚轮缩放 · 方向键旋转，+ / - 缩放。展示相机不进入推理。</p></section>
-  <section class="panel body candidate-panel"><div class="candidate-heading"><h2>候选位置</h2><label><input type="checkbox" id="show-candidates" checked>在 3D 展示中显示</label></div><p id="candidate-summary" class="note">载入几何地图…</p><p id="candidate-empty" class="note"></p><div class="toolbar"><select id="candidate-select" aria-label="候选位置"></select><button id="candidate-go">前往所选候选点</button></div><p class="note">根据已知地图的可达性、目标距离和几何通视生成；通视比例不是火情置信度。模型仍只接收三路摄像头图像，标记仅在展示视角出现。</p></section>
-  <section class="panel body" id="visual-panel" hidden><h2>模型选择的落脚点</h2>
-   <canvas id="visual-image" width="960" height="540" aria-label="模型选点所在的原始快照与标记"></canvas><p id="visual-caption" class="note"></p><details><summary>选点与执行回执</summary><pre id="visual-output"></pre></details>
+  <section class="panel spectator">
+   <div class="card-bar">
+    <div class="card-title"><strong>3D 实时场景</strong><span class="chip">自由展示视角 · 不进入模型</span></div>
+    <div class="card-tools">
+     <label class="inline-toggle"><input type="checkbox" id="show-candidates" checked><span>显示候选点与路径</span></label>
+     <button id="orbit-reset">恢复视角</button>
+     <button id="orbit-robot">跟随机器狗</button>
+     <button id="pause-scene">暂停仿真</button>
+    </div>
+   </div>
+   <canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="3D 自由展示画面"></canvas>
+   <p id="live-spectator-caption" class="camera-caption">左键旋转 · 右键/Shift 平移 · 滚轮缩放</p>
   </section>
-  <div class="section-heading"><h2>三路决策摄像头</h2><span id="live-status" class="note">随动作更新 · 决策采集时短暂停留</span></div>
-  <div class="camera-grid">
-   <article class="panel camera-card"><div class="camera-title"><span><i class="dot"></i>室内固定摄像头 · RGB</span><button data-zoom="fixed" aria-label="放大固定摄像头">放大</button></div><canvas id="live-fixed" width="960" height="540" aria-label="室内固定摄像头实时画面"></canvas><p id="live-fixed-caption" class="camera-caption">等待场景载入</p></article>
-   <article class="panel camera-card"><div class="camera-title"><span><i class="dot"></i>机器狗第一视角 · RGB</span><button data-zoom="robot" aria-label="放大机器狗第一视角">放大</button></div><canvas id="live-robot" width="960" height="540" aria-label="机器狗第一视角实时画面"></canvas><p id="live-robot-caption" class="camera-caption">相机高度 0.50 m</p></article>
-   <article class="panel camera-card"><div class="camera-title"><span><i class="dot thermal"></i>机器狗第一视角 · 热像</span><button data-zoom="thermal" aria-label="放大机载热像">放大</button></div><canvas id="live-thermal" width="960" height="540" aria-label="机载相对热像实时画面"></canvas><p id="live-thermal-caption" class="camera-caption">合成相对表面热状态，非摄氏温度</p><div class="legend"><span>相对冷</span><div class="gradient"></div><span>相对热</span></div></article>
-   <article class="panel body execution"><h2>执行状态</h2><div class="metrics"><span id="time">t = 0.00 s</span><span id="resource">资源</span><span id="pose">位置</span><span id="phase">待机</span></div><p id="status">正在准备场景…</p><a id="download-log" hidden>下载本回合日志（含三路快照）</a><p id="error" role="alert"></p><div id="outcome"></div><h3>动作记录</h3><div id="log">等待场景载入</div></article>
+
+  <section class="panel telemetry-strip">
+   <div class="metrics">
+    <div class="kpi"><span class="kpi-label">仿真时间</span><strong id="time">t = 0.00 s</strong></div>
+    <div class="kpi"><span class="kpi-label">灭火资源</span><strong id="resource">—</strong></div>
+    <div class="kpi"><span class="kpi-label">当前位姿</span><strong id="pose">—</strong></div>
+    <div class="kpi"><span class="kpi-label">执行阶段</span><strong id="phase">待机</strong></div>
+   </div>
+   <div class="telemetry-feedback">
+    <p id="status">正在准备场景…</p>
+    <p id="error" role="alert"></p>
+    <div id="outcome"></div>
+    <a id="download-log" hidden>下载本回合完整日志与快照</a>
+   </div>
+  </section>
+
+  <div class="section-heading">
+   <h2>三路同步传感器输入</h2>
+   <span class="note">模型与本地执行器实际读取的唯一观测来源（点击“放大”查看原图）</span>
   </div>
-  <p class="note boundary">3D 自由相机仅供展示；推理仍只使用三路同步快照。机器狗执行有界导航、观察或处置技能时，会在首个进度检查点采集新快照并并行请求下一步；当前技能不中断，模型返回的是下一项提议。技能完成后，本地执行器复核时效、几何与可达性：过期处置/结论会被丢弃并重新观察，视觉选点绑定原始观测并在几何与路径校验后执行（最多接受 20 秒帧龄）。网络等待期间仿真持续按倍率推进。</p>
-  <section class="panel body"><h2>回合控制</h2><p id="model-status" class="note">每轮发送三路有效图像、公开机器人状态和最近动作历史。</p><div class="toolbar"><button id="preview-input">查看当前输入（不调用模型）</button><button id="baseline">运行规则闭环</button><button id="capture">重新采集三路快照</button></div>
-   <section class="local-perception"><h3>训练前工作流 · 本地感知与人工审核</h3><p id="local-perception-status" class="note">正在检查本地 YOLO 运行时；检查过程不运行推理。</p><div class="toolbar"><button id="local-perception-run" disabled>对当前同步快照运行本地感知</button></div><p class="note">此操作对固定 RGB 和机载 RGB 各执行一次真实 YOLO11n-seg 推理；热像记录为仿真相对热证据，不由该模型推断。结果只进入本回合审核记录，不自动执行机器人动作，也不代表火情判断或训练成果。权重来自既有办公室场景数据；在当前公寓中的输出是新场景推理记录，尚未完成准确性评估。</p><details><summary>本地模型输出与来源</summary><pre id="local-perception-result">尚未运行本地感知</pre></details><div id="local-review" hidden><h4>人工审核 · 仅记录观察判断</h4><p class="note">先查看源图及模型轮廓。分割质量与场景证据分别审核；“不确定”是有效结果。提交后需点击“保存回合”才会写入案例日志。人工审核记录不是训练标签。</p><label>查看视角 <select id="local-review-sensor"><option value="fixed-rgb">固定 RGB</option><option value="robot-rgb">机载 RGB</option></select></label><canvas id="local-review-canvas" width="960" height="540" aria-label="源图及模型分割轮廓"></canvas><div class="review-grid"><label>模型分割质量 <select id="review-segmentation"><option value="unreviewed">未审核</option><option value="acceptable">可接受</option><option value="partial">部分正确</option><option value="incorrect">不正确</option><option value="uncertain">无法判断</option></select></label><label>该视角可见证据 <select id="review-evidence"><option value="unreviewed">未审核</option><option value="visible-fire-like-region">可见疑似火焰区域</option><option value="no-visible-fire-like-region">未见疑似火焰区域</option><option value="uncertain">无法判断</option></select></label><label>备注（可选）<input id="review-note" maxlength="500" placeholder="遮挡、反光、误分割等"></label></div><button id="save-local-review" disabled>记录本次人工审核</button><span id="local-review-status" class="note">尚无审核记录</span></div></section>
-   <details><summary>手动动作与实验控制</summary><div class="toolbar"><button id="wait">推进 3 秒</button><button id="inspect">到观察点</button><button id="operate">到作业点</button><button id="suppress">模拟处置 5 秒</button><button id="verify">校验回放</button><button id="save">保存日志与图像</button></div><div class="toolbar"><button id="batch">运行 12 个规则回合</button><button id="model-batch">运行 12 个模型回合</button><button id="cancel-batch">本回合后停止批次</button></div><p class="note">批量模型实验会产生实际调用。6 个保留条件不在此入口运行；尚未训练高层策略。</p><pre id="batch-status">尚未运行</pre></details>
-   <details><summary>仿真说明与回放校验</summary><p class="note">热像为独立渲染的几何表面相对热状态，保留家具遮挡。机器人采用平地运动学；处置是抽象技能。模型读取图像，规则基线读取图像统计；两者都不接收隐藏火情评分。</p><pre id="validation">尚未校验</pre></details>
+  <div class="camera-grid">
+   <article class="panel camera-card">
+    <div class="camera-title"><span><i class="dot sentinel"></i>固定监控 · RGB <em class="tag">哨兵源</em></span><button data-zoom="fixed" aria-label="放大固定摄像头">放大</button></div>
+    <canvas id="live-fixed" width="960" height="540" aria-label="室内固定摄像头实时画面"></canvas>
+    <p id="live-fixed-caption" class="camera-caption">等待场景载入</p>
+   </article>
+   <article class="panel camera-card">
+    <div class="camera-title"><span><i class="dot"></i>机载第一视角 · RGB</span><button data-zoom="robot" aria-label="放大机器狗第一视角">放大</button></div>
+    <canvas id="live-robot" width="960" height="540" aria-label="机器狗第一视角实时画面"></canvas>
+    <p id="live-robot-caption" class="camera-caption">相机高度 0.50 m</p>
+   </article>
+   <article class="panel camera-card">
+    <div class="camera-title"><span><i class="dot thermal"></i>机载第一视角 · 相对热像</span><button data-zoom="thermal" aria-label="放大机载热像">放大</button></div>
+    <canvas id="live-thermal" width="960" height="540" aria-label="机载相对热像实时画面"></canvas>
+    <p id="live-thermal-caption" class="camera-caption">合成相对表面热代理（非摄氏度）</p>
+    <div class="legend"><span>相对冷 / 遮挡</span><div class="gradient"></div><span>高温</span></div>
+   </article>
+  </div>
+
+  <section class="panel body" id="visual-panel" hidden>
+   <h2>模型选择的落脚点（图像选点模式）</h2>
+   <canvas id="visual-image" width="960" height="540" aria-label="模型选点所在的原始快照与标记"></canvas>
+   <p id="visual-caption" class="note"></p>
+   <details><summary>选点与执行回执</summary><pre id="visual-output"></pre></details>
   </section>
+
+  <details class="panel advanced-drawer">
+   <summary>高级选项、历史对照模式与开发调试</summary>
+   <div class="advanced-body">
+    <div class="advanced-grid">
+     <div class="adv-card">
+      <h3>历史对照参数</h3>
+      <div class="adv-fields">
+       <label>位置策略
+        <select id="navigation-mode" aria-label="位置策略">
+         <option value="dynamic" selected>动态候选导航（默认）</option>
+         <option value="visual">模型自主选点导航</option>
+         <option value="fixed">固定点位对照</option>
+        </select>
+       </label>
+       <label id="candidate-group-wrap">纯云端策略组
+        <select id="candidate-group" aria-label="候选策略组">
+         <option value="C" selected>C · 闭环技能 + 公开像素摘要</option>
+         <option value="B">B · 闭环技能 + 核验就绪度</option>
+         <option value="A">A · 原子动作基线</option>
+        </select>
+       </label>
+       <label>热响应引擎
+        <select id="engine" aria-label="热响应版本">
+         <option value="continuous">连续热响应</option>
+         <option value="v2">V2 基线</option>
+        </select>
+       </label>
+      </div>
+      <div class="toolbar">
+       <button id="preview-input">预览当前输入（不调模型）</button>
+       <button id="baseline">运行规则基线</button>
+       <button id="script-run">运行脚本对照</button>
+       <button id="stop-script" disabled>结束脚本</button>
+       <button id="capture">手动采图</button>
+      </div>
+      <p id="model-status" class="note">准备就绪。</p>
+     </div>
+
+     <div class="adv-card candidate-panel">
+      <h3>候选位置调试</h3>
+      <p id="candidate-summary" class="note">载入几何地图…</p>
+      <p id="candidate-empty" class="note"></p>
+      <div class="toolbar">
+       <select id="candidate-select" aria-label="候选位置"></select>
+       <button id="candidate-go">前往所选候选点</button>
+      </div>
+     </div>
+    </div>
+
+    <div class="adv-card">
+     <h3>本地 YOLO11n-seg 感知与人工审核</h3>
+     <p id="local-perception-status" class="note">正在检查本地 YOLO 运行时…</p>
+     <div class="toolbar"><button id="local-perception-run" disabled>对当前同步快照运行本地感知</button></div>
+     <details><summary>本地分割输出与来源</summary><pre id="local-perception-result">尚未运行本地感知</pre></details>
+     <div id="local-review" hidden>
+      <h4>人工审核记录（仅记录观察判断）</h4>
+      <label>查看视角 <select id="local-review-sensor"><option value="fixed-rgb">固定 RGB</option><option value="robot-rgb">机载 RGB</option></select></label>
+      <canvas id="local-review-canvas" width="960" height="540" aria-label="源图及模型分割轮廓"></canvas>
+      <div class="review-grid">
+       <label>模型分割质量 <select id="review-segmentation"><option value="unreviewed">未审核</option><option value="acceptable">可接受</option><option value="partial">部分正确</option><option value="incorrect">不正确</option><option value="uncertain">无法判断</option></select></label>
+       <label>该视角可见证据 <select id="review-evidence"><option value="unreviewed">未审核</option><option value="visible-fire-like-region">可见疑似火焰区域</option><option value="no-visible-fire-like-region">未见疑似火焰区域</option><option value="uncertain">无法判断</option></select></label>
+       <label>备注（可选）<input id="review-note" maxlength="500" placeholder="遮挡、反光、误分割等"></label>
+      </div>
+      <button id="save-local-review" disabled>记录本次人工审核</button>
+      <span id="local-review-status" class="note">尚无审核记录</span>
+     </div>
+    </div>
+
+    <div class="adv-card">
+     <h3>手动技能、批量与回放校验</h3>
+     <div class="toolbar">
+      <button id="wait">推进 3 秒</button>
+      <button id="inspect">到观察点</button>
+      <button id="operate">到作业点</button>
+      <button id="suppress">模拟处置 5 秒</button>
+      <button id="verify">校验回放</button>
+      <button id="save">保存日志</button>
+     </div>
+     <div class="toolbar">
+      <button id="batch">运行 12 关规则</button>
+      <button id="model-batch">运行 12 关模型</button>
+      <button id="cancel-batch">本回合后停止</button>
+     </div>
+     <pre id="batch-status">尚未运行</pre>
+     <pre id="validation">尚未校验</pre>
+     <h3>原始动作日志</h3>
+     <div id="log">等待场景载入</div>
+    </div>
+   </div>
+  </details>
  </section>
+
  <aside class="panel inspector">
-  <div class="inspector-heading"><div><span class="eyebrow">MODEL I/O</span><h2>模型输入与输出</h2></div><label class="follow"><input id="follow-turn" type="checkbox" checked>跟随最新</label></div>
-  <div class="turn-nav"><button id="previous-turn" aria-label="上一轮">←</button><select id="turn-select" aria-label="选择决策轮次"><option>尚无模型请求</option></select><button id="next-turn" aria-label="下一轮">→</button></div>
-  <div class="inspector-scroll"><p id="turn-summary" class="note" aria-live="polite">运行模型，或点击“查看当前输入”。</p><div id="turn-meta" class="note"></div>
-   <h3>本轮输入快照</h3><div class="snapshots"><figure><img id="fixed-image" alt="本轮固定摄像头输入快照"><figcaption id="fixed-caption">固定 RGB · 未采集</figcaption></figure><figure><img id="robot-image" alt="本轮机载 RGB 输入快照"><figcaption id="robot-caption">机载 RGB · 未采集</figcaption></figure><figure><img id="thermal-image" alt="本轮机载热像输入快照"><figcaption id="thermal-caption">热像 · 未采集</figcaption></figure></div>
-   <h3>输入摘要</h3><pre id="input-summary">尚无输入</pre>
-   <details><summary>系统提示词（实际发送文本）</summary><pre id="system-prompt">尚未读取</pre></details>
-   <details><summary>公开状态与历史（实际发送文本）</summary><pre id="input-json">尚无输入</pre></details>
-   <details><summary>请求参数与图片校验</summary><pre id="request-meta">尚无请求</pre></details>
-   <h3>模型输出原文</h3><pre id="model-output" class="output">等待模型响应</pre><p class="note">显示服务返回的最终消息，不生成或补写模型思考过程。</p>
-   <h3>实际执行与回执</h3><pre id="execution-output">尚未执行</pre>
+  <div class="inspector-heading">
+   <div>
+    <span class="eyebrow">DECISION EXPLAINER</span>
+    <h2>决策解说与执行轨迹</h2>
+   </div>
+   <label class="follow"><input id="follow-turn" type="checkbox" checked>跟随最新</label>
+  </div>
+
+  <div class="turn-nav">
+   <button id="previous-turn" aria-label="上一轮">←</button>
+   <select id="turn-select" aria-label="选择决策轮次"><option>尚无决策记录</option></select>
+   <button id="next-turn" aria-label="下一轮">→</button>
+  </div>
+
+  <div class="inspector-scroll">
+   <section class="explain-card" id="explain-card">
+    <div class="explain-top">
+     <span class="role-pill" id="turn-role">待机</span>
+     <span class="timing-pill" id="turn-timing">—</span>
+    </div>
+    <h3 class="explain-title" id="explain-title">点击左上角「运行闭环」开始演示</h3>
+    <p class="explain-detail" id="explain-detail">系统会先由固定监控 RGB 哨兵检测异常，再按需唤醒云端 MLLM 指挥官定性目标，随后移交毫秒级本地 GC-GRU 完成灭火与热像复核。</p>
+    <div class="explain-result" id="explain-result">尚未执行动作</div>
+   </section>
+
+   <p id="turn-summary" class="turn-subline" aria-live="polite">准备就绪</p>
+   <div id="turn-meta" class="turn-meta"></div>
+
+   <div class="block-label">本轮决策看到的同步画面</div>
+   <div class="snapshots">
+    <figure><img id="fixed-image" alt="本轮固定摄像头输入快照"><figcaption id="fixed-caption">固定 RGB · 未采集</figcaption></figure>
+    <figure><img id="robot-image" alt="本轮机载 RGB 输入快照"><figcaption id="robot-caption">机载 RGB · 未采集</figcaption></figure>
+    <figure><img id="thermal-image" alt="本轮机载热像输入快照"><figcaption id="thermal-caption">热像 · 未采集</figcaption></figure>
+   </div>
+
+   <div class="block-label">输入状态要点</div>
+   <pre id="input-summary" class="compact-summary">尚无输入</pre>
+
+   <div class="block-label">本回合决策时间轴</div>
+   <ol id="decision-timeline" class="timeline"><li class="timeline-empty">运行后将按时间顺序列出每一步的角色、意图与结果</li></ol>
+
+   <details class="audit-drawer">
+    <summary>开发者审计与原始 JSON（含提示词与哈希）</summary>
+    <div class="audit-body">
+     <h4>模型原始输出</h4>
+     <pre id="model-output" class="output">等待模型响应</pre>
+     <h4>执行器原始回执</h4>
+     <pre id="execution-output">尚未执行</pre>
+     <details><summary>系统提示词（实际发送）</summary><pre id="system-prompt">等待模型响应后回填核对详情</pre></details>
+     <details><summary>公开状态与历史 JSON</summary><pre id="input-json">等待模型响应后回填核对详情</pre></details>
+     <details><summary>请求参数与图片 SHA-256</summary><pre id="request-meta">尚无请求</pre></details>
+    </div>
+   </details>
   </div>
  </aside>
 </main>
+
 <canvas id="scene" width="960" height="540" aria-hidden="true"></canvas>
 <dialog id="image-dialog"><div class="dialog-header"><span id="image-title"></span><button id="close-image">关闭</button></div><img id="expanded-image" alt="放大的相机画面"></dialog>
 <script type="module" src="./demo-viewer.mjs"></script>
-</body></html>
+</body>
+</html>

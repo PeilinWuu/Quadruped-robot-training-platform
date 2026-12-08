@@ -9,7 +9,7 @@ import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {candidateInput,validateAction,rebindCandidateAction} from './candidate-protocol.mjs';
 import {CandidateGateway,parseCandidateAction} from './candidate-gateway.mjs';
 import {executeSurvey} from './survey-executor.mjs';
-import {executeCandidatePlan,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,candidateVerificationStatus} from './candidate-executor.mjs';
+import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,reviewCandidateReport,confirmCandidateReport,canPrefetchCandidate,legacyProposalExpired,candidateVerificationStatus} from './candidate-executor.mjs';
 import {DEVELOPMENT} from './suite.mjs';
 import {CommanderGateway,parseDirective} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OodEpisode} from './ood-suite.mjs';
@@ -186,6 +186,21 @@ test('local survey executor replans every target, captures each arrival, and sto
 });
 
 const suppressionPlan={type:'suppressAndVerify',target:'tv',duration:5,verifySeconds:10};
+test('delegate handoff chooses the current target work point and falls back to survey only without one',()=>{
+ const candidates=[{id:'observe-tv',target:'tv',role:'observe'},{id:'work-tv',target:'tv',role:'work'}];
+ assert.deepEqual(delegateHandoffAction({target:'tv',canWork:()=>({ok:false}),candidates}),{type:'moveTo',viewpoint:'work-tv'});
+ assert.deepEqual(delegateHandoffAction({target:'tv',canWork:()=>({ok:false}),candidates:candidates.slice(0,1)}),{type:'survey',targets:['tv']});
+ assert.equal(delegateHandoffAction({target:'tv',canWork:()=>({ok:true}),candidates}),null);
+});
+test('public thermal repeat requires four seconds, persistent heat, visibility and remaining resource',()=>{
+ const frames=[0,40,80].map(tick=>({tick,valid:true,target:'tv',visibility:.8,thermal:{hotPixels:30,peakRelative:.3}}));
+ const args={target:'tv',elapsedSeconds:4,resources:1,frames};
+ assert.equal(publicThermalNeedsRepeat(args),true);
+ for(const overrides of [{elapsedSeconds:2},{resources:.99},{target:'other'}])
+  assert.equal(publicThermalNeedsRepeat({...args,...overrides}),false);
+ for(const change of [{valid:false},{visibility:.1},{thermal:{hotPixels:0,peakRelative:.3}},{thermal:{hotPixels:20,peakRelative:.2}}])
+  assert.equal(publicThermalNeedsRepeat({...args,frames:[frames[0],{...frames[1],...change},frames[2]]}),false);
+});
 function planHarness(e,overrides={}){
  const commands=[];
  const dependencies={action:suppressionPlan,proprioception:()=>e.proprioception(),getCandidates:()=>e.candidates().candidates,
@@ -248,6 +263,28 @@ test('observation windows produce synchronized middle and final samples with no 
  for(const type of ['survey','suppressAndVerify','wait','moveTo','suppress'])assert.equal(canPrefetchCandidate({type},'B'),false);
  assert.equal(canPrefetchCandidate(action,'A'),true);
  assert.deepEqual(replayCandidates(e.export(),nav,geometry).state(),e.state());
+});
+
+test('optional public observation callback stops waits at the first two-second confirmed sample',async()=>{
+ const e=make(),action={type:'wait',duration:6};let checks=0;
+ const {commands,execute}=planHarness(e,{action,onPublicObservation:async({phase,elapsedSeconds})=>{
+  assert.equal(phase,'wait');checks++;return elapsedSeconds>=2?{stop:true,reason:'public-controlled-review-ready'}:null;
+ }});
+ const result=await execute();
+ assert.equal(result.ok,true);assert.equal(result.reason,'public-controlled-review-ready');
+ assert.deepEqual(commands,['wait']);assert.equal(checks,1);assert.equal(e.tick,40);assert.equal(result.views.length,1);
+});
+
+test('optional public observation callback checks suppression at two-second steps and permits early repeat after four seconds',async()=>{
+ const e=make();act(e,{type:'wait',duration:6});let elapsedSeen=[];
+ const {commands,execute}=planHarness(e,{onPublicObservation:async({phase,elapsedSeconds})=>{
+  if(phase==='suppressAndVerify'){elapsedSeen.push(elapsedSeconds);if(elapsedSeconds>=4)return {stop:true,reason:'public-thermal-remains-hot'};}
+  return null;
+ }});
+ const result=await execute();
+ assert.equal(result.ok,true);assert.equal(result.reason,'public-thermal-remains-hot');
+ assert.deepEqual(elapsedSeen,[2,4]);assert.deepEqual(commands,['moveTo','suppress','wait','wait']);
+ assert.equal(result.steps.at(-1).finishedTick-result.steps.find(step=>step.action.type==='suppress').finishedTick,80);
 });
 
 test('15-second report delay refreshes a matching public pair and rejects occlusion, renewed heat or conflicting work',async()=>{

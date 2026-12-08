@@ -1,3 +1,11 @@
-.fire-episode-workspace{height:100vh;display:flex;flex-direction:column;background:#0b1119;color:#e8eff6}.fire-episode-workspace nav{min-height:54px;display:flex;align-items:center;gap:24px;padding:10px 24px;border-bottom:1px solid #29394b;font-size:13px}.fire-episode-workspace nav span{color:#9bafc4;flex:1}.fire-episode-workspace button{background:#203144;color:#e8eff6;border:1px solid #3b5065;border-radius:6px;padding:7px 14px;cursor:pointer}.fire-episode-workspace iframe{width:100%;flex:1;min-height:0;border:0}.fire-workspace-launch{display:block;width:100%;margin-top:20px;padding:12px;background:#123b36;color:#baf4e3;border:1px solid #327267;border-radius:6px;cursor:pointer}.fire-dashboard-launch{padding:10px 24px;background:#123b36;color:#c9f7eb;border:0;border-bottom:1px solid #327267;text-align:left;cursor:pointer;font-size:14px}
+.fire-episode-workspace{height:100vh;display:flex;flex-direction:column;background:#080d14;color:#e6edf6}
+.fire-episode-workspace nav{height:40px;min-height:40px;display:flex;align-items:center;gap:14px;padding:0 18px;background:#0b121c;border-bottom:1px solid rgba(148,163,184,.14);font-size:12px}
+.fire-episode-workspace nav strong{letter-spacing:.6px;color:#f1f5f9;font-weight:650}
+.fire-episode-workspace nav span{color:#7f93aa;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fire-episode-workspace button{background:rgba(30,41,59,.75);color:#cbd5e1;border:1px solid rgba(148,163,184,.2);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;transition:background .15s,color .15s}
+.fire-episode-workspace button:hover{background:rgba(51,65,85,.9);color:#f8fafc}
+.fire-episode-workspace iframe{width:100%;flex:1;min-height:0;border:0}
+.fire-workspace-launch{display:block;width:100%;margin-top:20px;padding:12px;background:#123b36;color:#baf4e3;border:1px solid #327267;border-radius:6px;cursor:pointer}
+.fire-dashboard-launch{padding:10px 24px;background:#123b36;color:#c9f7eb;border:0;border-bottom:1px solid #327267;text-align:left;cursor:pointer;font-size:14px}
 html:has(.fire-episode-workspace),body:has(.fire-episode-workspace),#root:has(.fire-episode-workspace){min-width:0;width:100%}
-@media(max-width:620px){.fire-episode-workspace nav{flex-wrap:wrap;gap:8px;padding:8px 12px}.fire-episode-workspace nav span{order:3;flex-basis:100%;font-size:11px}}
+@media(max-width:620px){.fire-episode-workspace nav{height:auto;flex-wrap:wrap;gap:6px;padding:6px 12px}.fire-episode-workspace nav span{order:3;flex-basis:100%;font-size:11px}}
