@@ -29,8 +29,9 @@ void main(){
   vec3 uv=ro+localDir*(start+(float(i)+.5)*ds)+.5;
   float density=mix(sampleDensity(uA,uv),sampleDensity(uB,uv),uMix);
   vec3 edge=smoothstep(vec3(0.),vec3(.07),uv)*(1.-smoothstep(vec3(.93),vec3(1.),uv));
-  float absorb=1.-exp(-density*30.*uOpacity*edge.x*edge.y*edge.z*ds);
-  L+=T*absorb*vec3(.94,.99,1.);T*=1.-absorb;
+  float absorb=1.-exp(-density*38.*uOpacity*edge.x*edge.y*edge.z*ds);
+  vec3 tint=mix(vec3(.74,.87,.96),vec3(.96,.99,1.),.35+.65*T);
+  L+=T*absorb*tint;T*=1.-absorb;
   if(T<.01)break;
  }
  gl_FragColor=vec4(L,1.-T);
@@ -48,7 +49,7 @@ export async function createSprayVolume(app,base){
  const textures=[0,1].map(i=>new pc.Texture(app.graphicsDevice,{name:'Cached agent '+i,width:w,height:h*d,format:pc.PIXELFORMAT_RGBA8,mipmaps:false,minFilter:pc.FILTER_NEAREST,magFilter:pc.FILTER_NEAREST,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE}));
  const material=new pc.ShaderMaterial({uniqueName:'showcase-agent-volume',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:vertex,fragmentGLSL:fragment});
  material.blendType=pc.BLEND_PREMULTIPLIED;material.cull=pc.CULLFACE_FRONT;material.depthWrite=false;material.depthTest=false;
- material.setParameter('uGrid',meta.dimensions);material.setParameter('uDensityScale',meta.fieldScales[0]*1.55);
+ material.setParameter('uGrid',meta.dimensions);material.setParameter('uDensityScale',meta.fieldScales[0]*1.85);
  const entity=new pc.Entity('Prebaked extinguishing agent');entity.addComponent('render',{type:'box',material});app.root.addChild(entity);entity.enabled=false;
  const indices=[-1,-1],inverse=new pc.Mat4();let lastActiveTime=null,opacity=0,visible=true;
  return {entity,meta,setVisible(value){visible=value;entity.enabled=visible&&opacity>0;},reset(){lastActiveTime=null;opacity=0;entity.enabled=false;},

@@ -38,7 +38,7 @@ attachOrbit($('live-spectator'),orbit);
 function resetShowcaseOrbit(){
  orbit.reset(episode?.kitchen);
  if(episode?.ood?.scene==='living-room-showcase'){
-  orbit.target=[5.4,.85,-2.3];orbit.yaw=3.05;orbit.pitch=.30;orbit.distance=2.7;
+  orbit.target=[5.35,.68,-2.55];orbit.yaw=2.02;orbit.pitch=.54;orbit.distance=1.98;
  }
 }
 $('orbit-reset').onclick=resetShowcaseOrbit;
@@ -516,6 +516,7 @@ function reset(){
  if(volume)volume.entity.enabled=false;
  volume=$('scenario').value==='DEMO01'?showcaseVolume:standardVolume;
  extinguisher?.reset();extinguisher?.setEnabled($('scenario').value==='DEMO01');
+ if($('scenario').value==='DEMO01')$('show-candidates').checked=false;
  visualRgbReferences.clear();
  scenePaused=false;$('pause-scene').textContent='暂停仿真';
  const selected=oodCase()?getOodCase($('scenario').value):getCase($('scenario').value);

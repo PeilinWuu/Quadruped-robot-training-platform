@@ -9,17 +9,17 @@ export function createExtinguisherRig(robotRoot,spray){
  function shape(parent,name,type,position,scale,material,rotation=[0,0,0]){
   const e=new pc.Entity(name);e.addComponent('render',{type,material:materials[material]});parent.addChild(e);e.setLocalPosition(...position);e.setLocalScale(...scale);e.setLocalEulerAngles(...rotation);return e;
  }
- shape(root,'Mounting saddle','box',[0,.13,0],[.43,.06,.24],'saddle');
- shape(root,'Red pressure vessel','capsule',[-.035,.25,0],[.17,.39,.17],'tank',[0,0,90]);
- for(const x of [-.13,.09])shape(root,'Tank retention strap','box',[x,.25,0],[.028,.17,.19],'saddle');
- shape(root,'Valve head','cylinder',[.18,.25,0],[.07,.075,.07],'steel',[0,0,90]);
- shape(root,'Pressure gauge rim','cylinder',[.18,.30,.055],[.07,.025,.07],'steel',[90,0,0]);
- shape(root,'Pressure gauge face','cylinder',[.18,.30,.071],[.055,.005,.055],'dial',[90,0,0]);
- shape(root,'Pressure gauge needle','box',[.18,.306,.076],[.003,.021,.003],'tank',[0,0,-30]);
- const turret=new pc.Entity('Pitchable nozzle');root.addChild(turret);turret.setLocalPosition(.17,.36,0);
- shape(turret,'Nozzle barrel','cylinder',[0,0,-.10],[.045,.22,.045],'steel',[90,0,0]);
- shape(turret,'Dark nozzle opening','cylinder',[0,0,-.214],[.033,.008,.033],'saddle',[90,0,0]);
- const tip=new pc.Entity('Nozzle outlet');turret.addChild(tip);tip.setLocalPosition(0,0,-.22);
+ shape(root,'Mounting saddle','box',[0,.13,0],[.34,.048,.20],'saddle');
+ shape(root,'Red pressure vessel','capsule',[-.02,.225,0],[.135,.28,.135],'tank',[0,0,90]);
+ for(const x of [-.09,.06])shape(root,'Tank retention strap','box',[x,.225,0],[.022,.138,.152],'saddle');
+ shape(root,'Valve head','cylinder',[.125,.225,0],[.056,.06,.056],'steel',[0,0,90]);
+ shape(root,'Pressure gauge rim','cylinder',[.125,.268,.046],[.056,.02,.056],'steel',[90,0,0]);
+ shape(root,'Pressure gauge face','cylinder',[.125,.268,.059],[.044,.005,.044],'dial',[90,0,0]);
+ shape(root,'Pressure gauge needle','box',[.125,.273,.063],[.003,.017,.003],'tank',[0,0,-30]);
+ const turret=new pc.Entity('Pitchable nozzle');root.addChild(turret);turret.setLocalPosition(.12,.312,0);
+ shape(turret,'Nozzle barrel','cylinder',[0,0,-.085],[.036,.18,.036],'steel',[90,0,0]);
+ shape(turret,'Dark nozzle opening','cylinder',[0,0,-.178],[.026,.008,.026],'saddle',[90,0,0]);
+ const tip=new pc.Entity('Nozzle outlet');turret.addChild(tip);tip.setLocalPosition(0,0,-.185);
  let enabled=false,lastTarget=[0,0,0];
  return {root,setEnabled(value){enabled=value;root.enabled=value;if(!value)spray.reset();},setVisible(value){root.enabled=enabled&&value;spray.setVisible(enabled&&value);},
   update({active,robotPose,targetPosition,simTime,doseProgress=0}){
