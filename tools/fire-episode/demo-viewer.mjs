@@ -149,25 +149,29 @@ function setView(kind,pass='rgb'){
  return p;
 }
 const GO2_HOME=[0,.72,-1.45];
-let gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0};
-function resetGaitState(){gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0};}
+let gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0,wallTime:0};
+function resetGaitState(){gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0,wallTime:0};}
 function updateGo2Gait(s){
- const [x,z]=s.robot,targetYaw=s.heading;
+ const [x,z]=s.robot,targetYaw=s.heading,now=performance.now()/1000;
  if(gaitState.x===null||s.simTime<gaitState.simTime){
-  gaitState={x,z,yaw:targetYaw,phase:0,blend:0,simTime:s.simTime};
+  gaitState={x,z,yaw:targetYaw,phase:0,blend:0,simTime:s.simTime,wallTime:now};
  }
- const dt=Math.max(0,Math.min(.1,s.simTime-gaitState.simTime));
+ const simDt=Math.max(0,Math.min(.1,s.simTime-gaitState.simTime));
+ const wallDt=Math.max(0,Math.min(.05,now-gaitState.wallTime));
+ const animDt=scenePaused?0:Math.max(simDt,wallDt);
  const dist=Math.hypot(x-gaitState.x,z-gaitState.z);
  const dyaw=Math.atan2(Math.sin(targetYaw-gaitState.yaw),Math.cos(targetYaw-gaitState.yaw));
- const yawStep=dyaw*(dt>0?Math.min(1,dt*10):1);
+ const maxYawStep=animDt*2.8;
+ const yawStep=Math.abs(dyaw)<=maxYawStep?dyaw:Math.sign(dyaw)*maxYawStep;
  gaitState.yaw=Math.atan2(Math.sin(gaitState.yaw+yawStep),Math.cos(gaitState.yaw+yawStep));
- const moving=s.pending?.type==='moveTo'||dist>1e-4||Math.abs(dyaw)>.04;
- gaitState.blend+=((moving?1:0)-gaitState.blend)*(dt>0?Math.min(1,dt*12):1);
- if(moving&&dt>0){
-  const freq=Math.max(1.8,dist/Math.max(dt,.01)*3.2+Math.abs(yawStep)/Math.max(dt,.01)*.45);
-  gaitState.phase=(gaitState.phase+dt*Math.min(3.4,freq)*Math.PI*2)%(Math.PI*2);
+ const turning=Math.abs(dyaw)>.03,moving=s.pending?.type==='moveTo'||dist>1e-4||turning;
+ gaitState.blend+=((moving?1:0)-gaitState.blend)*Math.min(1,animDt*10);
+ if(moving&&animDt>0){
+  const speed=simDt>1e-4?dist/simDt:0;
+  const freq=Math.max(1.9,speed*3.2+Math.abs(yawStep)/animDt*.55);
+  gaitState.phase=(gaitState.phase+animDt*Math.min(3.4,freq)*Math.PI*2)%(Math.PI*2);
  }else if(gaitState.blend<.02){gaitState.phase=0;}
- gaitState.x=x;gaitState.z=z;gaitState.simTime=s.simTime;
+ gaitState.x=x;gaitState.z=z;gaitState.simTime=s.simTime;gaitState.wallTime=now;
  const b=gaitState.blend,phase=gaitState.phase,turnSign=Math.max(-1,Math.min(1,dyaw*2.5));
  const bob=.011*b*Math.abs(Math.sin(phase)),roll=1.8*b*Math.sin(phase),pitch=1.2*b*Math.cos(phase*2);
  const q=new pc.Quat().setFromEulerAngles(pitch,gaitState.yaw*180/Math.PI,roll);
