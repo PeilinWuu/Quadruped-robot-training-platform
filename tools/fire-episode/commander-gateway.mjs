@@ -6,7 +6,7 @@ import {requestBody,sanitizeInput} from './model-gateway.mjs';
 
 export const COMMANDER_MODE='MLLM_GC';
 export const COMMANDER_LIMIT=2;
-const DIRECTIONS=new Set(['delegate_suppress','normal_clearance','inspect_target']);
+const DIRECTIONS=new Set(['delegate_suppress','normal_clearance','inspect_target','delegate_suppress_visual']);
 const prompt=readFileSync(new URL('./commander-prompt.txt',import.meta.url),'utf8');
 
 export function parseDirective(body,targets) {
@@ -14,8 +14,15 @@ export function parseDirective(body,targets) {
  if(choice?.finish_reason!=='stop'||choice.message?.refusal||typeof choice.message?.content!=='string')
   throw Error('incomplete or refused directive');
  const directive=JSON.parse(choice.message.content);
- if(!directive||Array.isArray(directive)||Object.keys(directive).length!==2||
-  !DIRECTIONS.has(directive.directive)||!targets.some(target=>target.id===directive.target))
+ if(!directive||Array.isArray(directive)||!DIRECTIONS.has(directive.directive))
+  throw Error('invalid semantic directive or unmapped target');
+ if(directive.directive==='delegate_suppress_visual'){
+  if(Object.keys(directive).length!==3||!['fixed-rgb','robot-rgb'].includes(directive.sensor)||
+   !Array.isArray(directive.point)||directive.point.length!==2||directive.point.some(v=>!Number.isFinite(v)||v<0||v>1))
+   throw Error('invalid visual suppression point');
+  return {directive:directive.directive,sensor:directive.sensor,point:directive.point};
+ }
+ if(Object.keys(directive).length!==2||!targets.some(target=>target.id===directive.target))
   throw Error('invalid semantic directive or unmapped target');
  return {directive:directive.directive,target:directive.target};
 }
@@ -36,10 +43,16 @@ export class CommanderGateway extends CandidateGateway {
    throw Error('commander requires idle, current, synchronized public observations');
   const catalog=generateCandidates(this.nav,this.geometry,{robot:safe.proprioception.robot,tick:p.tick,screenPresent:present});
   if(!catalog.targets.some(target=>target.id===p.cameraTarget)) throw Error('invalid current camera target');
+  const sentinel=raw?.sentinel;
+  const safeSentinel=sentinel&&typeof sentinel==='object'?{
+   triggerReason:['fixed-rgb-anomaly','normal-window-elapsed'].includes(sentinel.triggerReason)?sentinel.triggerReason:null,
+   triggerSimTime:Number.isFinite(sentinel.triggerSimTime)?sentinel.triggerSimTime:null,
+   warmChangePixels:Number.isFinite(sentinel.warmChangePixels)?sentinel.warmChangePixels:null,
+  }:null;
   return {protocol:'fire-semantic-commander-v1',packets:safe.packets,
    proprioception:{tick:p.tick,simTime:p.simTime,robot:safe.proprioception.robot,
     heading:p.heading,resources:p.resources,cameraTarget:p.cameraTarget},
-   map:{targets:catalog.targets,screenPresent:catalog.screenPresent}};
+   map:{targets:catalog.targets,screenPresent:catalog.screenPresent},sentinel:safeSentinel};
  }
  buildRequest(input){return requestBody(input,this.config,this.prompt);}
  parseAction(body,input){return parseDirective(body,input.map.targets);}

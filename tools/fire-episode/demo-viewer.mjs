@@ -4,7 +4,7 @@ import {Episode,Navigation,replay} from './episode-v2.mjs';
 import {ThermalEpisode,replayThermal} from './episode-v3-thermal.mjs';
 import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {VisualEpisode,replayVisual} from './visual-episode.mjs';
-import {VisualGeometry} from './visual-geometry.mjs';
+import {VisualGeometry,groundVisualDirective,visualTargetRegistration} from './visual-geometry.mjs';
 import {visualInput} from './visual-protocol.mjs';
 import {candidateInput,rebindCandidateAction,PLAN_ACTIONS} from './candidate-protocol.mjs';
 import {CandidateRulePolicy} from './candidate-policy.mjs';
@@ -30,6 +30,7 @@ import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2V
 import {GO2_JOINT_NAMES} from '../../src/features/gaussian-viewer/robot/go2RigDefinition.ts';
 const $=id=>document.getElementById(id),canvas=$('scene');
 const observer=createObserver();
+const visualRgbReferences=new Map();
 const orbit=new DemoOrbit();let scenePaused=false,scriptActive=false,scriptStop=false,serviceAvailable=false,exportUrl=null;
 attachOrbit($('live-spectator'),orbit);
 $('orbit-reset').onclick=()=>orbit.reset(episode?.kitchen);
@@ -79,6 +80,12 @@ function surfaceProp(name,color,position,scale,surfaceTag){
 }
 const warmPanel=surfaceProp('Warm display panel',[.39,.25,.19],[4.43,1,-4.36],[.09,.45,.72],'tv');
 const sideTable=surfaceProp('Side table',[.36,.24,.15],[5.3,.84,-3.1],[.35,.22,.39],'table');
+function depthBoxes(){
+ if(!sideTable.enabled)return [];
+ const bounds=sideTable.render.meshInstances[0].aabb;
+ const xyz=v=>[v.x,v.y,v.z];
+ return [{min:xyz(bounds.getMin()),max:xyz(bounds.getMax())}];
+}
 const oodCase=()=>OOD_CASES.includes($('scenario').value);
 const viewSource=()=>episode instanceof OodEpisode?episode.sourceFields():episode.fields();
 const fixedEvidenceTarget=()=>episode instanceof OodEpisode?modelRun?.goalTarget??initialTarget:initialTarget;
@@ -108,7 +115,7 @@ function sync(){
  volume.update(f.oodSource??f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
  screen.enabled=s.simTime<episode.config.occlusionUntil;
  const pixelsNode=room.findByName('F_appliance_tv_pixels');if(pixelsNode)pixelsNode.enabled=episode.kitchen||s.simTime<44/24;
- for(const [key,heat] of Object.entries({tv:f.heat,stove:f.stoveHeat,table:f.targetHeat?.table??0})){
+ for(const [key,heat] of Object.entries({tv:f.heat,stove:f.stoveHeat,table:f.targetHeat?.table??f.targetHeat?.visual_target_1??0})){
   const h=.08+.92*heat;thermalMaterials[key].setParameter('uColor',[h,h*h,.3*(1-h)]);
  }
  const q=new pc.Quat().setFromEulerAngles(0,s.heading*180/Math.PI,0);
@@ -137,7 +144,10 @@ async function settle(){await frame();await frame();}
 function pixels(){ctx.drawImage(canvas,0,0,960,540);return ctx.getImageData(0,0,960,540).data;}
 function cueFrom(image,mask,baseline,thermal){
  const result={};
- for(const [id,ch] of sideTable.enabled?[['tv',0],['stove',2],['table',1]]:[['tv',0],['stove',2]]){
+ const rows=[['tv',0],['stove',2]];
+ if(sideTable.enabled&&episode.geometry.targets.table)rows.push(['table',1]);
+ if(sideTable.enabled&&episode.visualTargetRegistration)rows.push(['visual_target_1',1]);
+ for(const [id,ch] of rows){
   let count=0,hot=0,heat=0,changed=0,warm=0,blue=0,warmAll=0,blueAll=0,minX=960,maxX=0,minY=540,maxY=0;
   for(let i=0;i<mask.length;i+=4)if(mask[i+ch]>220&&mask[i+(ch===0?2:0)]<30){const p=i/4,x=p%960,y=Math.floor(p/960);count++;minX=Math.min(x,minX);maxX=Math.max(x,maxX);minY=Math.min(y,minY);maxY=Math.max(y,maxY);if(thermal){hot+=image[i]>62?1:0;heat+=Math.max(0,(image[i]/255-.08)/.92);}}
   // RGB region includes the plume above the mapped object. Mask is geometric metadata, not a fire label.
@@ -157,6 +167,7 @@ async function observe(){
    if(!episode.sensorAvailable(sensorId)){const packet={episodeId:episode.id,tick,simTime:episode.time,sensorId,capturedAt:new Date().toISOString(),valid:false,unavailableReason:'sensor-unavailable',image:null,cues:{}};packets.push(packet);continue;}
    const kind=sensorId==='fixed-rgb'?'fixed':'robot',thermal=sensorId==='robot-thermal',pose=setView(kind,thermal?'thermal':'rgb');await settle();
    const data=pixels(),image=canvas.toDataURL('image/png'),key=sensorId+JSON.stringify(pose.position);
+   if(tick===0&&!thermal)visualRgbReferences.set(sensorId,{pose:JSON.stringify(pose),pixels:data});
    setView(kind,'mask');await settle();const mask=pixels();
    const cues=cueFrom(data,mask,baselines.get(key),thermal);if(!baselines.has(key))baselines.set(key,new Uint8ClampedArray(data));
    if(episode.tick!==tick)throw Error('world advanced during synchronized capture');
@@ -459,6 +470,7 @@ async function callLocalExecutor(action,options={}){
  return {tool,taskId:task.id,status:task.status,maxDurationTicks,arguments:structuredClone(action),startedTick,finishedTick:episode.tick,simulatedDurationSeconds:(episode.tick-startedTick)*.05,result:receipt};
 }
 function reset(){
+ visualRgbReferences.clear();
  scenePaused=false;$('pause-scene').textContent='暂停仿真';
  const selected=oodCase()?getOodCase($('scenario').value):getCase($('scenario').value);
  if(selected.split==='reserved'&&!(comparison?.split==='reserved'&&comparison.reservedEvaluation===true))throw Error('reserved case is not available in development UI');
@@ -476,8 +488,9 @@ function reset(){
  warmPanel.enabled=episode.ood?.scene==='warm-panel';
  sideTable.enabled=episode.ood?.scene==='side-table';
  const anchor=[4.25,.65,-4.43];
- if(sideTable.enabled){
-  const position=episode.geometry.targets.table.position;
+ if(sideTable.enabled||episode.ood?.scene==='unregistered-table-fire'){
+  sideTable.enabled=true;
+  const position=episode.ood.sourcePosition??episode.geometry.targets.table.position;
   volume.place(position.map((value,i)=>value-anchor[i]),[.62,.75,.62],anchor);
  }else volume.place();
  selectedCandidate=null;visualSelection=null;visualSelectionPackets=[];visualCanvasRevision++;$('visual-output').textContent='等待当前图像';$('local-perception-result').textContent='尚未运行本地感知';$('local-perception-status').textContent='本地感知为显式操作；不会自动调用，也不会自动执行动作。';$('local-review').hidden=true;$('local-review-status').textContent='尚无审核记录';localPerceptionRuns=[];localReviewPackets=new Map();refreshCandidates();$('engine').disabled=$('navigation-mode').value!=='fixed';orbit.reset(episode.kitchen);policySteps=[];actionHistory=[];
@@ -485,7 +498,7 @@ function reset(){
  publicFrames=[];fixedBaseline=null;previousFixedRgb=null;fixedRgbReference=null;referenceScreenPresent=null;initialTarget=null;conflictVersion=0;
  observer.reset();if(exportUrl){URL.revokeObjectURL(exportUrl);exportUrl=null;}$('download-log').hidden=true;
 }
-function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?(trace,scene)=>replayCandidates(trace,scene,episode.geometry,episode instanceof OodEpisode?OodEpisode:undefined):log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
+function verify(){const log=episode.export(),r=log.schema==='fire-episode-visual-v1'?replayVisual(log,nav,candidateGeometry,depthGeometry):(log.schema==='fire-episode-candidates-v1'?(trace,scene)=>replayCandidates(trace,scene,trace.candidateGeometry,episode instanceof OodEpisode?OodEpisode:undefined):log.schema==='fire-episode-v3-thermal-prototype'?replayThermal:replay)(log,nav),pass=JSON.stringify(r.state())===JSON.stringify(episode.state());const result={pass,tick:episode.tick,commands:log.commands.length,observations:log.observations.length,synchronized:log.observations.every(p=>p.tick*.05===p.simTime),robot:rig.getStatus(),volumeFrames:volume.meta.frames.length,runtimeErrors};$('validation').textContent=JSON.stringify(result,null,2);return result;}
 async function save(){const log=episode.export();log.demoVersion='fire-app-demo-v1';log.environment=isVisual()?'visual-continuous':episode instanceof CandidateEpisode?'dynamic-continuous':$('engine').value;log.policyKind=policyKind;log.modelRun=modelRun;log.localPerceptionRuns=structuredClone(localPerceptionRuns);log.suite={version:oodCase()?OOD_VERSION:SUITE_VERSION,caseId:$('scenario').value,split:oodCase()?'ood':comparison?.split==='reserved'?'reserved':'development'};log.policySteps=policySteps;log.decisions=policy?.decisions??[];log.validation=verify();log.assets={apartmentSha256:nav.data.sourceSha256,volumeReferenceSha256:volume.meta.pyroLook.referenceSha256,volumeGrid:volume.meta.dimensions};if(!serviceAvailable){exportUrl=URL.createObjectURL(new Blob([JSON.stringify(log,null,2)],{type:'application/json'}));const link=$('download-log');link.href=exportUrl;link.download=`fire-demo-${episode.id??Date.now()}.json`;link.hidden=false;lastSaved={path:'离线日志已准备，请点击下载',offline:true};$('status').textContent=lastSaved.path;return lastSaved;}const response=await fetch(modelApi('save-run'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(log)});if(!response.ok)throw Error(await response.text());lastSaved=await response.json();$('status').textContent='已保存：'+lastSaved.path;return lastSaved;}
 async function scriptedDemo(){
  if(isVisual())throw Error('脚本演示请切换到候选点或固定点位对照');
@@ -681,7 +694,9 @@ async function commandTriage(){
   let reply;
   try{
    const response=await fetch(modelApi('commander-decide'),{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({episodeId:episode.id,proprioception:input.proprioception,packets:input.packets,map:input.map})});
+    body:JSON.stringify({episodeId:episode.id,proprioception:input.proprioception,packets:input.packets,map:input.map,
+     sentinel:{triggerReason:modelRun.triggerReason,triggerSimTime:modelRun.triggerSimTime,
+      warmChangePixels:modelRun.sentinelTrigger?.warmChangePixels??null}})});
    if(!response.ok)throw Error('语义指挥官 HTTP '+response.status+' '+await response.text());
    reply=await response.json();
   }catch(error){reply={ok:false,error:error.message};}
@@ -694,7 +709,27 @@ async function commandTriage(){
   if(!reply.ok){modelRun.stopReason='commander-request-failed';modelRun.infrastructureFailure=true;return;}
   if(episode.done||stopRequested)return;
   await observe();
-  const {directive,target}=reply.action;
+  let {directive,target}=reply.action;
+  if(directive==='delegate_suppress_visual'){
+   const packet=input.packets.find(row=>row.sensorId===reply.action.sensor);
+   if(!packet?.valid){modelRun.stopReason='visual-target-sensor-unavailable';observer.executed(turn,{ok:false,reason:modelRun.stopReason});return;}
+   const reference=visualRgbReferences.get(packet.sensorId);
+   const image=new Image();image.src=packet.image;await image.decode();
+   const rgbContext=new OffscreenCanvas(packet.width,packet.height).getContext('2d');
+   rgbContext.drawImage(image,0,0);
+   const projected=groundVisualDirective(packet,reply.action.point,depthGeometry,input.map.candidates.screenPresent,{
+    opaqueBoxes:depthBoxes(),pixels:rgbContext.getImageData(0,0,packet.width,packet.height).data,
+    reference:reference?.pose===JSON.stringify(packet.pose)?reference.pixels:null});
+   if(!projected.ok){modelRun.stopReason=`visual-target-backprojection:${projected.reason}`;observer.executed(turn,{ok:false,reason:modelRun.stopReason});return;}
+   const registration=visualTargetRegistration({anchor:projected.anchor,geometry:episode.geometry,depthGeometry,opaqueBoxes:depthBoxes()});
+   episode.registerVisualTarget(registration);refreshCandidates();
+   modelRun.visualLocalization={sensor:reply.action.sensor,point:[...reply.action.point],anchor:[...projected.anchor],
+    sampledPoint:projected.sampledPoint??reply.action.point,method:projected.method??'commanded-pixel',
+    depth:projected.depth,captureTick:packet.tick,stableSamples:projected.stableSamples,target:'visual_target_1'};
+   turn.visualLocalization=modelRun.visualLocalization;
+   target='visual_target_1';directive='delegate_suppress';
+   await observe();
+  }
   if(directive==='inspect_target'){
    if(attempt===1){modelRun.stopReason='commander-inspection-budget';observer.executed(turn,{ok:false,reason:'commander-inspection-budget'});return;}
    observer.executing(turn,{type:'survey',targets:[target]},'commander');
@@ -904,7 +939,7 @@ async function runComparison(options){
  const group=suffix.join('-'),caseId=options.caseId??prefix;
  const caseRow=OOD_CASES.includes(caseId)?getOodCase(caseId):CASES.find(row=>row.id===caseId);
  const reserved=options.split==='reserved';
- const validRun=prefix===caseId&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6]|OOD0[12])-(?:[ABC]|MLLM_GC(?:-r[1-3])?|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
+ const validRun=prefix===caseId&&/^(?:D(?:0[1-9]|1[0-2])|H0[1-6]|OOD0[123])-(?:[ABC]|MLLM_GC(?:-r[1-3])?|L_(?:reactive|mlp|gru|yolo)(?:-r[1-3])?|H_hybrid|GC_(?:all|tv_only|stove_only|yolo_all|tv_slots)(?:-r[1-3])?)$/.test(options.run);
  const validSplit=caseRow?.split===(options.split??'development');
  const policyMode=options.policyMode??options.localMode??'cloud';
  if(!validRun||!validSplit||reserved&&(Object.hasOwn(GC_MODES,policyMode)||policyMode==='MLLM_GC')||
@@ -953,7 +988,7 @@ $('capture').onclick=()=>guarded(observe);$('wait').onclick=()=>guarded(async()=
 for(const v of ['inspect','operate'])$(v).onclick=()=>guarded(async()=>{const c=episode instanceof CandidateEpisode?episode.candidates().candidates.find(c=>c.target===(episode.kitchen?'stove':'tv')&&c.role===(v==='inspect'?'observe':'work')):null;if(episode instanceof CandidateEpisode&&!c)throw Error('当前没有合适的候选位置');await manualAct({type:'moveTo',viewpoint:c?.id??v});await observe();await previewInput();});
 $('suppress').onclick=()=>guarded(async()=>{await manualAct({type:'suppress',target:episode.kitchen?'stove':'tv',duration:5});await observe();});$('verify').onclick=()=>guarded(verify);$('save').onclick=()=>guarded(save);
 async function main(){
- $('scenario').innerHTML=[...DEVELOPMENT,...OOD_CASES.map(getOodCase)].map(c=>`<option value="${c.id}">${c.id} ${c.label}</option>`).join('');
+ $('scenario').innerHTML=[...DEVELOPMENT,...OOD_CASES.map(getOodCase)].map(c=>`<option value="${c.id}">${c.label.startsWith(c.id)?c.label:c.id+' '+c.label}</option>`).join('');
  try{const provider=await fetch('/fire-demo-api/provider-info').then(r=>r.json());$('model-provider').value=provider.preset;}catch{}
  controls(true);candidateGeometry=await fetch('/fire-demo-data/candidate-geometry.json').then(r=>r.json());nav=new Navigation(await fetch('/fire-demo-data/navigation.json').then(r=>r.json()));
  const depthBytes=await fetch('/fire-demo-data/visual-geometry.bin').then(r=>r.arrayBuffer()),depthMeta=await fetch('/fire-demo-data/visual-geometry.json').then(r=>r.json());

@@ -15,6 +15,11 @@ const CASES = {
   ood:{version:OOD_VERSION,scene:'side-table',source:'table',abnormal:true,idleHeat:0,
    initialTarget:'tv',onset:4,extraTarget:{id:'table',position:table,samples:sampleSurface(table)}},
  }},
+ OOD03:{label:'OOD03 · 未登记位置火情（视觉反投影）',seed:519833,config:{
+  scenario:'tv-benign',effectiveness:.55,thermalCoolingSeconds:7,reignite:false,
+  ood:{version:OOD_VERSION,scene:'unregistered-table-fire',source:'visual_target_1',sourcePosition:[5.3,1.08,-3.1],
+   abnormal:true,idleHeat:0,initialTarget:'tv',onset:4},
+ }},
 };
 export const OOD_CASES = Object.keys(CASES);
 export function getOodCase(id) {
@@ -52,6 +57,14 @@ export class OodEpisode extends CandidateEpisode {
  get abnormal(){return this.ood.abnormal;}
  get sourceOnset(){return this.ood.onset;}
  get initialMonitoringTarget(){return this.ood.initialTarget;}
+ treatmentHits(target){
+  if(target!=='visual_target_1'||this.ood.source!=='visual_target_1')return super.treatmentHits(target);
+  const anchor=this.visualTargetRegistration?.anchor,source=this.ood.sourcePosition;
+  if(!anchor||!Array.isArray(source))return false;
+  const distance=Math.hypot(anchor[0]-source[0],anchor[1]-source[1],anchor[2]-source[2]);
+  // CandidateEpisode checks the public work envelope before consuming each unit.
+  return distance<=.65&&super.treatmentHits(target);
+ }
  sourceFields(){
   const on=this.abnormal&&this.time>=this.sourceOnset;
   const age=this.extinguishedAt===null?0:this.time-this.extinguishedAt;

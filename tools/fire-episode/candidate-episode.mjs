@@ -7,10 +7,12 @@ const copy=structuredClone,distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 // Application experiment. V2/V3 benchmark source is deliberately not modified.
 export class CandidateEpisode extends ThermalEpisode {
  reset(config={},seed=1,runId='candidate-run'){
-  super.reset(config,seed,runId);this.cameraTarget=this.kitchen?'stove':'tv';this.catalogCache=null;return this.state();
+  super.reset(config,seed,runId);if(this.initialGeometry)this.geometry=copy(this.initialGeometry);
+  this.visualTargetRegistration=null;this.cameraTarget=this.kitchen?'stove':'tv';this.catalogCache=null;return this.state();
  }
  constructor(nav,geometry,config={},seed=1,runId='candidate-run'){
-  super(nav,config,seed,runId);this.geometry=geometry;this.cameraTarget=this.kitchen?'stove':'tv';this.catalogCache=null;
+  super(nav,config,seed,runId);this.geometry=geometry;this.initialGeometry=copy(geometry);
+  this.visualTargetRegistration=null;this.cameraTarget=this.kitchen?'stove':'tv';this.catalogCache=null;
  }
  get screenPresent(){return this.time<this.config.occlusionUntil;}
  get sourceOnset(){return this.kitchen?this.config.onset:3.2;}
@@ -22,6 +24,21 @@ export class CandidateEpisode extends ThermalEpisode {
  state(){return {...super.state(),navigationMode:'dynamic-candidates',cameraTarget:this.cameraTarget??(this.kitchen?'stove':'tv')};}
  proprioception(){return {...super.proprioception(),cameraTarget:this.cameraTarget};}
  canSuppress(target){return workEligibility(this.nav,this.geometry,this.robot,target,this.screenPresent);}
+ treatmentHits(target){return this.abnormal&&target===this.target&&this.time>=this.sourceOnset;}
+ registerVisualTarget(registration){
+  const {id,anchor,samples,visibleByCell}=registration??{};
+  if(id!=='visual_target_1'||Object.hasOwn(this.geometry.targets,id)||this.visualTargetRegistration||
+   !Array.isArray(anchor)||anchor.length!==3||!anchor.every(Number.isFinite)||
+   !Array.isArray(samples)||samples.length<3||samples.length>64||samples.some(point=>!Array.isArray(point)||point.length!==3||!point.every(Number.isFinite))||
+   !Array.isArray(visibleByCell)||visibleByCell.length!==this.geometry.cells.length||
+   visibleByCell.some(indices=>!Array.isArray(indices)||indices.some(index=>!Number.isInteger(index)||index<0||index>=samples.length)))
+   throw Error('invalid visual target registration');
+  const row={id,anchor:[...anchor],samples:copy(samples),visibleByCell:copy(visibleByCell)};
+  this.geometry={...this.geometry,targets:{...this.geometry.targets,[id]:{position:[...anchor],samples:copy(samples)}},
+   cells:this.geometry.cells.map((cell,index)=>({...cell,visible:{...cell.visible,[id]:copy(visibleByCell[index])}}))};
+  this.visualTargetRegistration=row;
+  this.catalogCache=null;this.event('visual-target-registered',{registration:row});return {ok:true,reason:'visual-target-registered',target:id};
+ }
  navigationArrived(p){this.cameraTarget=p.target;const target=this.geometry.targets[p.target].position;this.heading=Math.atan2(-(target[2]-this.robot[1]),target[0]-this.robot[0]);}
  command(action){
   if(this.done)return {ok:false,reason:'episode-ended'};if(this.pending)return {ok:false,reason:'busy'};
@@ -64,7 +81,7 @@ export class CandidateEpisode extends ThermalEpisode {
      if(!eligibility.ok){this.complete({ok:false,reason:eligibility.reason,used:p.used});}
      else{
       const use=Math.min(DT,this.resources);this.resources=Math.max(0,this.resources-use);p.used+=use;
-      const active=this.abnormal&&p.target===this.target&&this.time>=this.sourceOnset;
+      const active=this.treatmentHits(p.target);
       if(!active)this.misappliedResource+=use;
       if(active&&use>0){this.dose+=use*this.config.effectiveness*(.95+(this.seed%11)/100);
        if(this.dose>=4&&this.extinguishedAt===null){this.extinguishedAt=this.time;this.event('source-suppressed');}}
@@ -80,18 +97,19 @@ export class CandidateEpisode extends ThermalEpisode {
    this.surfaceHeat[target]=drive+(this.surfaceHeat[target]-drive)*Math.exp(-DT/tau);}
   if(this.deferredFinish!==null){const conclusion=this.deferredFinish;this.deferredFinish=null;this.finish(conclusion);}
  }
- export(){return {...super.export(),schema:'fire-episode-candidates-v1',candidateGeometry:this.geometry,
+ export(){return {...super.export(),schema:'fire-episode-candidates-v1',candidateGeometry:this.initialGeometry,
   scope:'Known-map candidate selection with abstract geometric work envelope and continuous relative heat. No learned navigation or calibrated safety distance.'};}
 }
 export function replayCandidates(log,nav,geometry=log.candidateGeometry,EpisodeClass=CandidateEpisode){
  if(log.schema!=='fire-episode-candidates-v1'||log.navigationSourceSha256!==nav.data.sourceSha256||JSON.stringify(geometry)!==JSON.stringify(log.candidateGeometry))throw Error('candidate replay geometry mismatch');
  const e=new EpisodeClass(nav,geometry,log.config,log.seed,log.runId);
  for(const event of log.events){
-  if(!['command','decision-delay','observe','task-cancelled'].includes(event.type))continue;
+  if(!['command','decision-delay','observe','task-cancelled','visual-target-registered'].includes(event.type))continue;
   while(e.tick<event.tick&&!e.done)e.step();if(e.tick!==event.tick)throw Error('candidate replay event time mismatch');
   if(event.type==='command')e.command(event.action);
   if(event.type==='decision-delay')e.elapse(event.seconds);
   if(event.type==='task-cancelled')e.cancelPending(event.reason);
+  if(event.type==='visual-target-registered')e.registerVisualTarget(event.registration);
   if(event.type==='observe')e.recordObservation(event.observationIndices.map(i=>log.observations[i]));
  }
  while(e.tick<log.final.tick&&!e.done)e.step();

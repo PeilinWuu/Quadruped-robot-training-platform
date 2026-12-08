@@ -13,7 +13,7 @@ import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,revi
 import {DEVELOPMENT} from './suite.mjs';
 import {CommanderGateway,parseDirective} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OodEpisode} from './ood-suite.mjs';
-import {VisualGeometry} from './visual-geometry.mjs';
+import {VisualGeometry,groundPixel,visualTargetRegistration} from './visual-geometry.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
 const make=(config={})=>new CandidateEpisode(nav,geometry,config,17,'test');
@@ -25,7 +25,8 @@ function imageInput(e){
  return candidateInput(e.proprioception(),packets,[],e.candidates());
 }
 test('commander sends a current public allowlist and enforces two directives per episode',async()=>{
- const e=make(),input={...imageInput(e),episodeId:'semantic-test',scenario:'hidden',config:{abnormal:true}};
+ const e=make(),input={...imageInput(e),episodeId:'semantic-test',scenario:'hidden',config:{abnormal:true},
+  sentinel:{triggerReason:'fixed-rgb-anomaly',triggerSimTime:0,warmChangePixels:820,abnormal:true}};
  const config={...JSON.parse(fs.readFileSync(new URL('./model-config.json',import.meta.url))),maxCallsPerServerSession:3};
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'commander-test-'));
  let sent=0;
@@ -35,7 +36,8 @@ test('commander sends a current public allowlist and enforces two directives per
    sent++;
    const sections=JSON.parse(request.body).messages[1].content;
    const metadata=JSON.parse(sections[0].text);
-   assert.deepEqual(Object.keys(metadata),['protocol','packets','proprioception','map']);
+   assert.deepEqual(Object.keys(metadata),['protocol','packets','proprioception','map','sentinel']);
+   assert.deepEqual(metadata.sentinel,{triggerReason:'fixed-rgb-anomaly',triggerSimTime:0,warmChangePixels:820});
    assert.equal(sections.filter(row=>row.type==='image_url'&&row.image_url.detail==='high').length,3);
    assert.ok(!sections[0].text.includes('semantic-test')&&!sections[0].text.includes('abnormal'));
    return new Response(JSON.stringify(body));
@@ -49,6 +51,15 @@ test('commander sends a current public allowlist and enforces two directives per
   await assert.rejects(gateway.decide(input),/episode request budget/);
   assert.equal(sent,2);
  }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});
+test('commander accepts a normalized unmapped visual fire point and rejects malformed coordinates',()=>{
+ const body=content=>({choices:[{finish_reason:'stop',message:{content}}]});
+ assert.deepEqual(parseDirective(body('{"directive":"delegate_suppress_visual","sensor":"fixed-rgb","point":[0.82,0.37]}'),[]),
+  {directive:'delegate_suppress_visual',sensor:'fixed-rgb',point:[.82,.37]});
+ for(const text of ['{"directive":"delegate_suppress_visual","sensor":"thermal","point":[0.5,0.5]}',
+  '{"directive":"delegate_suppress_visual","sensor":"robot-rgb","point":[1.1,0.5]}',
+  '{"directive":"delegate_suppress_visual","sensor":"robot-rgb","point":[0.5,0.5],"target":"tv"}'])
+  assert.throws(()=>parseDirective(body(text),[]),/visual suppression point/);
 });
 test('new mapped target accepts only current candidates and requires two suppression doses with exact replay',()=>{
  const file=new URL('../../outputs/fire_app_demo/visual-geometry.bin',import.meta.url);
@@ -73,6 +84,37 @@ test('new mapped target accepts only current candidates and requires two suppres
  }
  act(e,{type:'report',conclusion:'unresolved'});
  assert.deepEqual(replayCandidates(e.export(),nav,extended,OodEpisode).state(),e.state());
+});
+test('OOD03 starts without a fire target, registers only a depth-projected public anchor, and replays the registration exactly',()=>{
+ const file=new URL('../../outputs/fire_app_demo/visual-geometry.bin',import.meta.url),bytes=fs.readFileSync(file);
+ const depth=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),
+  JSON.parse(fs.readFileSync(new URL('visual-geometry.json',file))));
+ const {config,seed}=getOodCase('OOD03'),episode=new OodEpisode(nav,geometry,config,seed,'ood03-replay');
+ assert.deepEqual(episode.candidates().targets.map(row=>row.id),['tv','stove']);
+ const packet={valid:true,width:960,height:540,fov:65,near:.025,far:25,
+  pose:{position:[5.3,3,-3.1],target:[5.4,.95,-3.1]}};
+ const opaqueBoxes=[{min:[5.125,.73,-3.295],max:[5.475,.95,-2.905]}];
+ const projected=groundPixel(packet,[.52,.5],depth,false,{opaqueBoxes});
+ assert.equal(projected.ok,true,projected.reason);assert.ok(Math.abs(projected.anchor[1]-.95)<.01);
+ const registration=visualTargetRegistration({anchor:projected.anchor,geometry,depthGeometry:depth,opaqueBoxes});
+ episode.registerVisualTarget(registration);
+ assert.deepEqual(episode.candidates().targets.map(row=>row.id),['tv','stove','visual_target_1']);
+ act(episode,{type:'report',conclusion:'unresolved'});
+ const replayed=replayCandidates(episode.export(),nav,geometry,OodEpisode);
+ assert.deepEqual(replayed.state(),episode.state());assert.deepEqual(replayed.visualTargetRegistration,registration);
+});
+test('OOD03 spatial treatment scoring accepts an accurate projected anchor and penalizes a spatial miss',()=>{
+ const {config,seed}=getOodCase('OOD03');
+ const makeRegistered=(anchor,id)=>{
+  const e=new OodEpisode(nav,geometry,config,seed,id),samples=[-.12,0,.12].flatMap(dx=>[-.12,0,.12].map(dz=>[anchor[0]+dx,anchor[1],anchor[2]+dz]));
+  e.registerVisualTarget({id:'visual_target_1',anchor,samples,visibleByCell:geometry.cells.map(()=>samples.map((_,i)=>i))});
+  act(e,{type:'wait',duration:6});const work=e.candidates().candidates.find(row=>row.target==='visual_target_1'&&row.role==='work');
+  assert.ok(work);act(e,{type:'moveTo',viewpoint:work.id});return e;
+ };
+ const accurate=makeRegistered([5.3,.95,-3.1],'ood03-hit');assert.equal(accurate.treatmentHits('visual_target_1'),true);
+ act(accurate,{type:'suppress',target:'visual_target_1',duration:1});assert.equal(accurate.misappliedResource,0);
+ const offset=makeRegistered([4.3,.95,-4.1],'ood03-miss');assert.equal(offset.treatmentHits('visual_target_1'),false);
+ act(offset,{type:'suppress',target:'visual_target_1',duration:1});assert.ok(offset.misappliedResource>0);assert.equal(offset.dose,0);
 });
 test('OOD thermal stability permits warm normal evidence and rejects changing RGB or post-application normal reports',()=>{
  const frame=tick=>({tick,valid:true,target:'tv',robot:[1,2],visibility:.5,

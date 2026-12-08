@@ -49,6 +49,12 @@ function describeDecision(t){
   if(r.error)return ['本轮决策请求失败',`原因：${r.error}`];
   const a=r.action;
   if(!a)return ['收到响应，但未解析出合法动作','请在下方「开发者审计与原始 JSON」查看原始返回内容。'];
+  if(a.directive==='delegate_suppress_visual'){
+   const point=a.point.map(v=>v.toFixed(3)).join(', '),anchor=t.visualLocalization?.anchor;
+   return ['指挥官视觉定位',anchor?
+    `${a.sensor} 像素 [${point}] → 3D 坐标 [${anchor.map(v=>v.toFixed(3)).join(', ')}] m，已注册临时目标 visual_target_1。`:
+    `正在核验 ${a.sensor} 像素 [${point}] 对应的表面深度。`];
+  }
   if(a.directive==='delegate_suppress')return [`移交本地执行器处置「${targetName(a.target)}」`,`云端指挥官判定「${targetName(a.target)}」存在异常火情，后续到位、灭火、补枪与热像复核交给毫秒级本地 GC-GRU 闭环完成。`];
   if(a.directive==='inspect_target')return [`派机器狗近距核查「${targetName(a.target)}」`,`云端指挥官发现「${targetName(a.target)}」疑似异常，先派机器狗携带机载热像抵近采图再定性。`];
   if(a.directive==='normal_clearance')return [`语义判定「${targetName(a.target)}」为正常（不喷射）`,'云端指挥官判断画面为正常活动或正常热源，禁止浪费灭火剂，交由本地补满 12 秒正常观察窗后结案。'];

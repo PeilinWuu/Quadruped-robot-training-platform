@@ -104,10 +104,14 @@ export function thermalPixels(pixels){
  return {peakRelative:round(Math.max(0,(peak/255-.08)/.92)),hotPixels,signalPixels};
 }
 
-export function fixedRgbChanges(pixels,reference){
+export function fixedRgbChanges(pixels,reference,{width=960,height=540,roi={x:0,y:0,width,height}}={}){
+ if(!pixels||!reference||pixels.length!==width*height*4||reference.length!==width*height*4||
+  !Number.isInteger(roi.x)||!Number.isInteger(roi.y)||!Number.isInteger(roi.width)||!Number.isInteger(roi.height)||
+  roi.x<0||roi.y<0||roi.width<1||roi.height<1||roi.x+roi.width>width||roi.y+roi.height>height)
+  throw Error('invalid fixed RGB frame or scan region');
  let warmChangePixels=0,blueChangePixels=0;
- for(let y=70;y<390;y++)for(let x=330;x<650;x++){
-  const i=(y*960+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+ for(let y=roi.y;y<roi.y+roi.height;y++)for(let x=roi.x;x<roi.x+roi.width;x++){
+  const i=(y*width+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
   if(Math.abs(r-reference[i])+Math.abs(g-reference[i+1])+Math.abs(b-reference[i+2])<=65)continue;
   if(r>140&&r>g*1.12&&g>b*1.15)warmChangePixels++;
   if(b>100&&b>r*1.3&&b>g*1.1)blueChangePixels++;

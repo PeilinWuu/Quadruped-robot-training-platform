@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {Navigation} from './episode-v2.mjs';
-import {VisualGeometry,cameraRay,groundPixel,resolveVisualMove} from './visual-geometry.mjs';
+import {VisualGeometry,cameraRay,groundPixel,groundVisualDirective,resolveVisualMove} from './visual-geometry.mjs';
 import {VisualEpisode,replayVisual} from './visual-episode.mjs';
 import {visualInput,validateVisualAction} from './visual-protocol.mjs';
 import {VisualGateway} from './visual-gateway.mjs';
@@ -18,6 +18,15 @@ function packets(e){return ['fixed-rgb','robot-rgb','robot-thermal'].map(sensorI
 function observe(e){const p=packets(e);e.recordObservation(p);return p;}
 const move=e=>({type:'visualMove',observationId:e.visualObservation.id,sensorId:'robot-rgb',point:[.5,.8],suspectedFire:null});
 function act(e,a){const result=e.command(a);while(e.pending&&!e.done)e.step();return result;}
+
+test('a changed RGB plume can ground on its foreground support, but a static warm patch cannot redirect depth',()=>{
+ const packet={valid:true,width:120,height:100},point=[.5,.43],pixels=new Uint8Array(120*100*4);
+ for(let y=40;y<=48;y++)for(let x=54;x<=66;x++)pixels.set([230,130,20,255],(y*120+x)*4);
+ const geometry={depth:(_,uv)=>{const distance=uv[1]<.5?4:1;return {distance,position:[0,0,distance],surface:'static-mesh'};}};
+ const locate=reference=>groundVisualDirective(packet,point,geometry,false,{pixels,reference});
+ assert.deepEqual(locate(new Uint8Array(pixels.length)).anchor,[0,0,1]);
+ assert.deepEqual(locate(pixels).anchor,[0,0,4]);
+});
 
 test('camera pixel convention: center forward, image right and top have correct signs',()=>{
  const p={width:960,height:540,fov:65,pose:{position:[0,0,0],target:[0,0,-1]}};

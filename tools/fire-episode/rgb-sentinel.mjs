@@ -1,5 +1,5 @@
 
-export const RGB_SENTINEL_DEFAULTS = Object.freeze({threshold:550,intervalSeconds:2,windowSeconds:12});
+export const RGB_SENTINEL_DEFAULTS = Object.freeze({threshold:550,intervalSeconds:2,windowSeconds:12,region:'full-frame'});
 export function normalDirectiveRecovery({reason,commanderCalls,retryWaits}){
  if(reason==='report-current-rgb-anomaly'){
   return commanderCalls<2?{kind:'retriage'}:{kind:'unresolved',stopReason:'commander-normal-conflict-with-rgb-anomaly'};
@@ -7,8 +7,8 @@ export function normalDirectiveRecovery({reason,commanderCalls,retryWaits}){
  if(retryWaits<2)return {kind:'wait',duration:6};
  return {kind:'unresolved',stopReason:`normal-directive-retry-limit:${reason}`};
 }
-export function createRgbSentinel({threshold=RGB_SENTINEL_DEFAULTS.threshold,windowSeconds=RGB_SENTINEL_DEFAULTS.windowSeconds}={}){
- if(!Number.isFinite(threshold)||threshold<1||!Number.isFinite(windowSeconds)||windowSeconds<2)
+export function createRgbSentinel({threshold=RGB_SENTINEL_DEFAULTS.threshold,windowSeconds=RGB_SENTINEL_DEFAULTS.windowSeconds,region=RGB_SENTINEL_DEFAULTS.region}={}){
+ if(!Number.isFinite(threshold)||threshold<1||!Number.isFinite(windowSeconds)||windowSeconds<2||region!=='full-frame')
   throw Error('invalid fixed RGB sentinel limits');
  let referenceScreenPresent=null,lastTick=-1,trigger=null;
  return Object.freeze({
@@ -20,10 +20,10 @@ export function createRgbSentinel({threshold=RGB_SENTINEL_DEFAULTS.threshold,win
    if(referenceScreenPresent===null){referenceScreenPresent=screenPresent;return null;}
    if(!trigger&&tick*.05<windowSeconds&&referenceScreenPresent!==true&&warmChangePixels>threshold)
     trigger={reason:'fixed-rgb-anomaly',triggerTick:tick,triggerSimTime:tick*.05,
-     savedSeconds:Number((windowSeconds-tick*.05).toFixed(3)),warmChangePixels,threshold};
+     savedSeconds:Number((windowSeconds-tick*.05).toFixed(3)),warmChangePixels,threshold,region};
    if(!trigger&&tick*.05>=windowSeconds)
     trigger={reason:'normal-window-elapsed',triggerTick:tick,triggerSimTime:tick*.05,
-     savedSeconds:0,warmChangePixels,threshold};
+     savedSeconds:0,warmChangePixels,threshold,region};
    return trigger?{...trigger}:null;
   },
   snapshot(){return {referenceScreenPresent,lastTick,trigger:trigger?{...trigger}:null};},

@@ -5,6 +5,14 @@ import fs from 'node:fs';
 import {createRgbSentinel,normalDirectiveRecovery} from './rgb-sentinel.mjs';
 import {CandidateEpisode,replayCandidates} from './candidate-episode.mjs';
 import {Navigation} from './episode-v2.mjs';
+import {fixedRgbChanges} from './candidate-executor.mjs';
+
+test('fixed RGB change statistics scan the full frame by default and accept bounded custom regions',()=>{
+ const frame=new Uint8ClampedArray(960*540*4),reference=new Uint8ClampedArray(frame.length);
+ const i=(450*960+100)*4;frame[i]=220;frame[i+1]=90;frame[i+2]=15;frame[i+3]=255;
+ assert.deepEqual(fixedRgbChanges(frame,reference),{warmChangePixels:1,blueChangePixels:0});
+ assert.deepEqual(fixedRgbChanges(frame,reference,{roi:{x:0,y:0,width:320,height:390}}),{warmChangePixels:0,blueChangePixels:0});
+});
 
 test('sentinel reads only fixed RGB statistics and fires on early anomaly or 12-second fallback',()=>{
  const anomaly=createRgbSentinel({threshold:550});
