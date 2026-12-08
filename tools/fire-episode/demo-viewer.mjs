@@ -148,6 +148,39 @@ function setView(kind,pass='rgb'){
  anomaly.entity.enabled=pass==='rgb'&&episode.fields().stoveFlame>0;
  return p;
 }
+const GO2_HOME=[0,.72,-1.45];
+let gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0};
+function resetGaitState(){gaitState={x:null,z:null,yaw:null,phase:0,blend:0,simTime:0};}
+function updateGo2Gait(s){
+ const [x,z]=s.robot,targetYaw=s.heading;
+ if(gaitState.x===null||s.simTime<gaitState.simTime){
+  gaitState={x,z,yaw:targetYaw,phase:0,blend:0,simTime:s.simTime};
+ }
+ const dt=Math.max(0,Math.min(.1,s.simTime-gaitState.simTime));
+ const dist=Math.hypot(x-gaitState.x,z-gaitState.z);
+ const dyaw=Math.atan2(Math.sin(targetYaw-gaitState.yaw),Math.cos(targetYaw-gaitState.yaw));
+ const yawStep=dyaw*(dt>0?Math.min(1,dt*10):1);
+ gaitState.yaw=Math.atan2(Math.sin(gaitState.yaw+yawStep),Math.cos(gaitState.yaw+yawStep));
+ const moving=s.pending?.type==='moveTo'||dist>1e-4||Math.abs(dyaw)>.04;
+ gaitState.blend+=((moving?1:0)-gaitState.blend)*(dt>0?Math.min(1,dt*12):1);
+ if(moving&&dt>0){
+  const freq=Math.max(1.8,dist/Math.max(dt,.01)*3.2+Math.abs(yawStep)/Math.max(dt,.01)*.45);
+  gaitState.phase=(gaitState.phase+dt*Math.min(3.4,freq)*Math.PI*2)%(Math.PI*2);
+ }else if(gaitState.blend<.02){gaitState.phase=0;}
+ gaitState.x=x;gaitState.z=z;gaitState.simTime=s.simTime;
+ const b=gaitState.blend,phase=gaitState.phase,turnSign=Math.max(-1,Math.min(1,dyaw*2.5));
+ const bob=.011*b*Math.abs(Math.sin(phase)),roll=1.8*b*Math.sin(phase),pitch=1.2*b*Math.cos(phase*2);
+ const q=new pc.Quat().setFromEulerAngles(pitch,gaitState.yaw*180/Math.PI,roll);
+ const joints=GO2_JOINT_NAMES.map((name,index)=>{
+  const leg=Math.floor(index/3),joint=index%3;
+  const p=(leg===0||leg===3)?phase:phase+Math.PI;
+  const sv=Math.sin(p);
+  if(joint===0)return {name,position:GO2_HOME[0]+b*.035*Math.cos(p)};
+  if(joint===1)return {name,position:GO2_HOME[1]+b*(.20*sv-.08*turnSign*(leg<2?1:-1))};
+  return {name,position:GO2_HOME[2]+b*(-.32*Math.max(0,sv)+.09*Math.min(0,sv))};
+ });
+ return {rootPosition:[x,.30+bob,z],rootOrientation:[q.x,q.y,q.z,q.w],joints};
+}
 function sync(){
  if(!loaded)return;const s=episode.state(),f=s.fields;
  volume.update(f.oodSource??f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
@@ -157,9 +190,8 @@ function sync(){
   const h=.08+.92*heat;thermalMaterials[key].setParameter('uColor',[h,h*h,.3*(1-h)]);
   if(key==='table')sofaThermal.setParameter('uColor',[h,h*h,.3*(1-h)]);
  }
- const q=new pc.Quat().setFromEulerAngles(0,s.heading*180/Math.PI,0);
- const walking=s.pending?.type==='moveTo';
- rig.applyPose({sequence:s.tick,simulationTime:s.simTime,wallTime:0,rootPosition:[s.robot[0],.32,s.robot[1]],rootOrientation:[q.x,q.y,q.z,q.w],joints:GO2_JOINT_NAMES.map((name,i)=>({name,position:i%3===0?0:i%3===1?.8+(walking?.12*Math.sin(s.simTime*8+Math.floor(i/3)*Math.PI):0):-1.5}))});
+ const gait=updateGo2Gait(s);
+ rig.applyPose({sequence:s.tick,simulationTime:s.simTime,wallTime:0,...gait});
  extinguisher?.update({active:s.pending?.type==='suppress',robotPose:{robot:s.robot,heading:s.heading},
   targetPosition:episode.geometry?.targets[s.pending?.target]?.position,simTime:s.simTime,
   doseProgress:s.pending?.type==='suppress'?s.pending.used/s.pending.duration:0});
@@ -526,6 +558,7 @@ function reset(){
  if(volume)volume.entity.enabled=false;
  volume=$('scenario').value==='DEMO01'?showcaseVolume:standardVolume;
  extinguisher?.reset();extinguisher?.setEnabled($('scenario').value==='DEMO01');
+ resetGaitState();
  if($('scenario').value==='DEMO01')$('show-candidates').checked=false;
  visualRgbReferences.clear();
  scenePaused=false;$('pause-scene').textContent='暂停仿真';
