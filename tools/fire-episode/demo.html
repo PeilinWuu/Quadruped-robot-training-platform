@@ -232,11 +232,42 @@
   </div>
 
   <div class="inspector-scroll">
-   <section id="nav-panel" hidden><h2>在线探索 · 仿真位姿与 RGB-D 深度</h2>
-<p>地图从未知格开始。蓝色为机器狗，红色为机载确认的火源。</p>
-<canvas id="nav-map" aria-label="在线占用地图" width="512" height="512"></canvas>
-<canvas id="nav-depth" aria-label="当前深度预览" style="width:240px;image-rendering:pixelated"></canvas>
-<ol id="nav-events" aria-label="导航决策记录"></ol></section>
+   <section id="nav-panel" class="nav-panel" hidden>
+    <div class="nav-panel-head">
+     <h2>无先验地图 · 在线探索与 MLLM 自主思考</h2>
+     <span class="nav-scope-pill">仿真深度相机 + 位姿</span>
+    </div>
+    <div class="nav-visuals">
+     <figure class="nav-card">
+      <div class="nav-card-head">
+       <span class="nav-card-title">在线局部探索俯视图</span>
+       <span class="nav-card-sub">从全未知实时建图</span>
+      </div>
+      <canvas id="nav-map" aria-label="在线占用地图" width="512" height="512"></canvas>
+      <figcaption class="nav-legend">
+       <span><i class="dot dot-free"></i>可通行</span>
+       <span><i class="dot dot-occ"></i>障碍</span>
+       <span><i class="dot dot-unk"></i>未知</span>
+       <span><i class="dot dot-bot"></i>机器狗</span>
+       <span><i class="dot dot-fire"></i>火源</span>
+      </figcaption>
+     </figure>
+     <figure class="nav-card">
+      <div class="nav-card-head">
+       <span class="nav-card-title">机载仿真深度图（非热像）</span>
+       <span class="nav-card-sub" id="nav-depth-caption">等待深度扫描</span>
+      </div>
+      <canvas id="nav-depth" aria-label="当前深度预览"></canvas>
+      <figcaption class="nav-depth-bar">
+       <span>近 0m</span>
+       <i class="depth-gradient"></i>
+       <span>远 4.5m</span>
+      </figcaption>
+     </figure>
+    </div>
+    <div class="block-label">MLLM 自主导航思考与交接轨迹</div>
+    <ol id="nav-events" class="nav-thought-list" aria-label="导航决策记录"></ol>
+   </section>
    <section class="explain-card" id="explain-card">
     <div class="explain-top">
      <span class="role-pill" id="turn-role">待机</span>

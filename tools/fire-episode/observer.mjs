@@ -173,6 +173,39 @@ export function createObserver(){
  return {stage,reset,begin,inspect(t,inspection){t.inspection=inspection;t.status=t.preview?'未调用模型':'等待响应';startedAt=performance.now();update(t);},reply(t,reply){t.reply=reply;t.inspection=reply.inspection??t.inspection;t.status=reply.ok?'返回动作':'请求失败';update(t);},executing(t,action,source){t.status='执行动作';t.execution={source,action,status:'执行中'};update(t);},taskProgress(t,task){if(!t||!task)return;t.status=`执行中 · ${((task.elapsedTicks??0)*.05).toFixed(1)} s`;t.execution={...(t.execution??{}),task:structuredClone(task),status:'执行中'};update(t);},executed(t,result){t.status='已完成';t.execution={...t.execution,status:'已完成',result:structuredClone(result)};update(t);},error(t,message){t.status='检查失败';t.reply={ok:false,error:message};update(t);},get count(){return turns.length;}};
 }
 
+const NAV_RECEIPT_ZH={
+ arrived:'已到达目标落脚点，继续环视扩展地图',
+ 'turned-in-place':'已完成原地转向扫描',
+ 'depth-out-of-range':'所选像素超出深度有效量程，触发重规划',
+ 'not-floor':'所选像素不是可行地面，触发重规划',
+ 'unreachable-checkpoint':'所选位置在当前在线地图暂不可达，触发重规划',
+ 'invalid-point-format':'坐标格式无效，触发重规划',
+};
 export function appendNavEvent(list,time,text){
- const entry=document.createElement('li');entry.textContent=time.toFixed(2)+' s · '+text;list.append(entry);
+ const entry=document.createElement('li');
+ const ts=`${time.toFixed(2)} s`;
+ if(typeof text==='string'&&text.includes(' · ')){
+  const split=text.lastIndexOf(' · ');
+  const thought=text.slice(0,split).trim(),cmd=text.slice(split+3).trim();
+  entry.className='nav-event nav-event-thought';
+  const head=document.createElement('div');head.className='nav-event-head';
+  const badge=document.createElement('span');badge.className='nav-badge nav-badge-mllm';badge.textContent='MLLM 思考';
+  const stamp=document.createElement('span');stamp.className='nav-stamp';stamp.textContent=ts;
+  const action=document.createElement('code');action.className='nav-cmd';action.textContent=cmd;
+  head.append(badge,stamp,action);
+  const body=document.createElement('p');body.className='nav-thought-text';body.textContent=thought;
+  entry.append(head,body);
+ }else if(typeof text==='string'&&text.includes('写入在线地图')){
+  entry.className='nav-event nav-event-handoff';
+  const head=document.createElement('div');head.className='nav-event-head';
+  const badge=document.createElement('span');badge.className='nav-badge nav-badge-handoff';badge.textContent='本地接管灭火';
+  const stamp=document.createElement('span');stamp.className='nav-stamp';stamp.textContent=ts;
+  head.append(badge,stamp);
+  const body=document.createElement('p');body.className='nav-thought-text';body.textContent=text;
+  entry.append(head,body);
+ }else{
+  entry.className='nav-event nav-event-receipt';
+  entry.textContent=`${ts} · ${NAV_RECEIPT_ZH[text]??text}`;
+ }
+ list.append(entry);
 }
