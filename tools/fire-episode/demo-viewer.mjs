@@ -471,6 +471,13 @@ async function act(action,{onProgress=null,progressTicks=20}={}){
  try{while(episode.pending&&!episode.done){if(collecting||comparison?.stepLocalTasks&&!modelRequestInFlight||comparison?.delaySeconds!=null)episode.step();else await frame();if(cancelRequested&&episode.pending){episode.cancelPending('operator-stop');break;}if(!episode.pending)break;if(onProgress&&episode.tick-lastProgressTick>=progressTicks){lastProgressTick=episode.tick;await onProgress({startedTick,tick:episode.tick,task:episode.proprioception().activeTask});}}}
  finally{if(!modelRequestInFlight)advancing=false;}sync();renderLog();if(action.type==='visualMove')drawVisualSelection();return episode.done&&!['stop','report'].includes(action.type)?{ok:false,reason:'episode-ended',action:action.type}:episode.lastResult??result;
 }
+function shouldContinueImmediateSpray(target){
+ if(!target||episode.proprioception().resources<1||!episode.canSuppress(target).ok)return false;
+ const latest=publicFrames.at(-1);
+ if(!latest?.valid||latest.target!==target||latest.visibility<.222||!(latest.thermal?.hotPixels>0))return false;
+ const prev=publicFrames.slice(0,-1).findLast(f=>f.valid&&f.target===target&&f.visibility>=.222&&Number.isFinite(f.thermal?.peakRelative));
+ return latest.thermal.peakRelative>=.92||Boolean(prev&&latest.thermal.peakRelative>=prev.thermal.peakRelative-.02);
+}
 const localToolNames={visualMove:'navigate_to_visual_point',moveTo:'navigate_to_waypoint',survey:'survey_targets',wait:'wait_and_observe',suppress:'run_suppression_skill',suppressAndVerify:'suppress_and_verify',report:'report_episode'};
 async function callLocalExecutor(action,options={}){
  const startedTick=episode.tick,tool=localToolNames[action.type]??'reject_unknown_action';
@@ -500,9 +507,14 @@ async function callLocalExecutor(action,options={}){
     return {stop:true,reason:'public-thermal-remains-hot'};
    return null;
   }:undefined;
+  const onImmediateObservation=adaptive&&action.type==='suppressAndVerify'?()=>{
+   if(shouldContinueImmediateSpray(action.target))
+    return {stop:true,reason:'public-thermal-still-burning-continue-spray'};
+   return null;
+  }:undefined;
   const plan=await executeCandidatePlan({action,proprioception:()=>episode.proprioception(),
    getCandidates:()=>episode.candidates().candidates,canWork:target=>episode.canSuppress(target),targets:candidateCatalog.targets,
-   act:primitive=>act(primitive,{onProgress}),observe,cancelled:()=>cancelRequested,onPublicObservation});
+   act:primitive=>act(primitive,{onProgress}),observe,cancelled:()=>cancelRequested,onPublicObservation,onImmediateObservation});
   surveyViews=[...(earlier?[earlier]:[]),...plan.views].filter(v=>v.tick<lastPackets[0]?.tick).slice(-2);
   receipt={ok:plan.ok,reason:plan.reason,action:action.type,steps:plan.steps,observationTicks:plan.views.map(v=>v.tick)};
  }else{
@@ -630,7 +642,8 @@ function beginModelRequest(input,indices){
     const r=await fetch('/fire-demo-api/local-policy-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant,sequence})});
     if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
     const raw=await r.json();
-    const decode=goalConditioned?(index,input)=>gcDirectiveMasksAction(index,modelRun?.commanderDirective)?
+    const continuousSpray=modelRun?.commanderDirective==='delegate_suppress'&&shouldContinueImmediateSpray(goal);
+    const decode=goalConditioned?(index,input)=>gcDirectiveMasksAction(index,modelRun?.commanderDirective)||continuousSpray&&index===3?
      null:decodeGcAction(index,input,goal):
      selectedPolicy==='GC_tv_slots'?(index,input)=>TV_SLOT_ACTIONS.includes(index)?maskAndDecodeAction(index,input):null:
      maskAndDecodeAction;

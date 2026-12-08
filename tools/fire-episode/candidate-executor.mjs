@@ -28,7 +28,7 @@ function boundView(packets,tick){
 }
 
 // Movement and time always go through the same primitive command path as replay.
-export async function executeCandidatePlan({action,proprioception,getCandidates,canWork,act,observe,targets,cancelled=()=>false,onPublicObservation}){
+export async function executeCandidatePlan({action,proprioception,getCandidates,canWork,act,observe,targets,cancelled=()=>false,onPublicObservation,onImmediateObservation}){
  const invalid=validateAction(action,targets?{targets}:undefined);
  if(invalid)return {ok:false,reason:invalid,action:action?.type,steps:[],views:[]};
  if(action.type==='survey')return executeSurvey({targets:action.targets,allowedTargets:targets?.map(target=>target.id),getCandidates,move:act,observe,cancelled,ended:()=>proprioception().done});
@@ -82,6 +82,10 @@ export async function executeCandidatePlan({action,proprioception,getCandidates,
  reason=await run({type:'suppress',target,duration});
  if(reason)return receipt(false,reason);
  await sample();
+ if(onImmediateObservation){
+  const immediate=await onImmediateObservation({phase:action.type,elapsedSeconds:0,view:views.at(-1),steps});
+  if(immediate?.stop)return receipt(true,immediate.reason);
+ }
  if(onPublicObservation)return sampleWindow(verifySeconds,'suppression-verification-window-complete');
  // Keep the immediate post-treatment frame and a second frame two seconds before the end.
  for(const seconds of [verifySeconds-2,2]){
