@@ -232,6 +232,11 @@
   </div>
 
   <div class="inspector-scroll">
+   <section id="nav-panel" hidden><h2>在线探索 · 仿真位姿与 RGB-D 深度</h2>
+<p>地图从未知格开始。蓝色为机器狗，红色为机载确认的火源。</p>
+<canvas id="nav-map" aria-label="在线占用地图" width="512" height="512"></canvas>
+<canvas id="nav-depth" aria-label="当前深度预览" style="width:240px;image-rendering:pixelated"></canvas>
+<ol id="nav-events" aria-label="导航决策记录"></ol></section>
    <section class="explain-card" id="explain-card">
     <div class="explain-top">
      <span class="role-pill" id="turn-role">待机</span>
@@ -276,6 +281,7 @@
 
 <canvas id="scene" width="960" height="540" aria-hidden="true"></canvas>
 <dialog id="image-dialog"><div class="dialog-header"><span id="image-title"></span><button id="close-image">关闭</button></div><img id="expanded-image" alt="放大的相机画面"></dialog>
+
 <script type="module" src="./demo-viewer.mjs"></script>
 </body>
 </html>

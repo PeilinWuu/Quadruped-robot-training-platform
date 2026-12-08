@@ -26,7 +26,10 @@ const CASES = {
    abnormal:true,idleHeat:0,initialTarget:'tv',onset:4},
  }},
 };
+// Independent interactive task; excluded from the frozen OOD batch selector.
 export const OOD_CASES = Object.keys(CASES);
+CASES.NAV01={label:'NAV01 · 无先验地图 MLLM 自主导航灭火（厨房→客厅）',seed:698221,
+ config:{...structuredClone(CASES.DEMO01.config),speed:.85}};
 export function getOodCase(id) {
  if(!Object.hasOwn(CASES,id)) throw Error('unknown OOD case');
  return {id,split:'ood',...structuredClone(CASES[id])};

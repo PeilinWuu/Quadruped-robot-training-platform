@@ -13,6 +13,8 @@ import {compareReplayState} from './thermal-lab-server.mjs';
 import {replayThermal} from './episode-v3-thermal.mjs';
 import {LocalVisionWorker} from './local-perception.mjs';
 import {LocalPolicyWorker,ALL_POLICY_VARIANTS} from './local-policy.mjs';
+import {NavCommanderGateway} from './nav-commander-gateway.mjs';
+import {replayNav} from './nav-episode.mjs';
 import {COMMANDER_LIMIT,CommanderGateway} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OOD_CASES,OodEpisode} from './ood-suite.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url)),dir=path.join(root,'tools/fire-episode');
@@ -24,6 +26,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
   'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
+sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt');
 sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
 let depthGeometryCache;
 function loadDepthGeometry(){
@@ -59,9 +62,14 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
   const config={...JSON.parse(fs.readFileSync(path.join(dir,'model-config.json'),'utf8')),
     ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')),...providerTable[savedProvider]};
   const gateway=providedGateway??new ModelGateway({config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'model_calls')});
-  const nav=new Navigation(JSON.parse(fs.readFileSync(path.join(root,'outputs/fire_episode_v1/navigation.json'),'utf8')));
-  const geometry=JSON.parse(fs.readFileSync(path.join(out,'candidate-geometry.json'),'utf8'));
-  const candidateGateway=providedCandidateGateway??new CandidateGateway({nav,geometry,config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'candidate_model_calls')});
+  let nav,geometry,candidateGateway;
+  function loadLegacyMap(){
+   if(nav)return;
+   nav=new Navigation(JSON.parse(fs.readFileSync(path.join(root,'outputs/fire_episode_v1/navigation.json'),'utf8')));
+   geometry=JSON.parse(fs.readFileSync(path.join(out,'candidate-geometry.json'),'utf8'));
+   candidateGateway=providedCandidateGateway??new CandidateGateway({nav,geometry,config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'candidate_model_calls')});
+  }
+  const navigationGateways=new Map();
   const visualGateway=providedVisualGateway??new VisualGateway({config:{...config,maxCallsPerServerSession:90},traceDirectory:path.join(out,'visual_model_calls')});
   const localVision=providedLocalVision??new LocalVisionWorker();
   const localPolicy=providedLocalPolicy??new LocalPolicyWorker();
@@ -109,6 +117,9 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       const localRun=Boolean(run&&comparison?.localRuns?.includes(run));
       const hybridRun=Boolean(run&&comparison?.hybridRuns?.includes(run));
       const commanderRun=Boolean(run&&comparison?.policyByRun?.[run]==='MLLM_GC');
+      const nav01=caseId==='NAV01';
+      const legacyEndpoint=['model-inspect','model-decide','model-info','commander-decide','save-run','policy-training-save','policy-training-plan','policy-training-status'].includes(pathname.split('/').at(-1));
+      if(!nav01&&(run||legacyEndpoint||OOD_CASES.includes(caseId)))loadLegacyMap();
       const runGateway=comparison&&run&&!localRun&&!commanderRun?comparisonGateway(run):null;
       const comparisonGroup=hybridRun||run?.endsWith('-C')?'C':run?.at(-1);
       if(pathname==='/fire-demo-api/comparison-scope'&&req.method==='GET')
@@ -119,7 +130,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       if(!Object.hasOwn(providerTable,preset))throw Error('invalid provider preset');
       const activeConfig={...JSON.parse(fs.readFileSync(path.join(dir,'model-config.json'),'utf8')),
         ...JSON.parse(fs.readFileSync(path.join(dir,'demo-model.json'),'utf8')),...providerTable[preset]};
-      for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway.config){
+      for(const modelGateway of [gateway,candidateGateway,visualGateway])if(modelGateway?.config){
         for(const key of Object.keys(modelGateway.config))if(!Object.hasOwn(activeConfig,key))delete modelGateway.config[key];
         Object.assign(modelGateway.config,activeConfig);
         if('configSha256'in modelGateway)modelGateway.configSha256=hash(JSON.stringify(modelGateway.config));
@@ -157,6 +168,11 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         fs.mkdirSync(path.dirname(providerPath),{recursive:true});
         fs.writeFileSync(providerPath,JSON.stringify({preset:body.preset})+'\n');
         return send({preset:body.preset,model:providerTable[body.preset].model});
+      }
+      if(pathname==='/fire-demo-api/nav-decide'){
+        if(!nav01||offline||comparison)throw Error('navigation commander unavailable');
+        if(!navigationGateways.has(preset))navigationGateways.set(preset,new NavCommanderGateway({config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(root,'outputs/fire_demo_showcase/nav01/calls')}));
+        return send(await navigationGateways.get(preset).decide(body));
       }
       if(pathname==='/fire-demo-api/commander-decide'){
         if(offline||comparison&&(!commanderRun||!comparison.real))throw Error('commander calls disabled');
@@ -205,7 +221,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       }
       if(pathname==='/fire-demo-api/save-run'){
         if(body.demoVersion!=='fire-app-demo-v1'||!['fire-episode-v2','fire-episode-v3-thermal-prototype','fire-episode-candidates-v1','fire-episode-visual-v1'].includes(body.schema))throw Error('invalid demo log');
-        const ood=OOD_CASES.includes(body.suite?.caseId);
+        const ood=OOD_CASES.includes(body.suite?.caseId)||nav01;
         if(ood!==Boolean(body.config?.ood)||ood&&body.suite.caseId!==caseId)throw Error('OOD archive scope mismatch');
         if(ood){
           const expected=getOodCase(caseId);
@@ -213,7 +229,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
            Object.entries(expected.config).some(([key,value])=>JSON.stringify(body.config[key])!==JSON.stringify(value)))
             throw Error('OOD environment mismatch');
         }
-        const restored=body.schema==='fire-episode-visual-v1'?replayVisual(body,nav,geometry,loadDepthGeometry()):body.schema==='fire-episode-candidates-v1'?
+        const restored=nav01?replayNav(body):body.schema==='fire-episode-visual-v1'?replayVisual(body,nav,geometry,loadDepthGeometry()):body.schema==='fire-episode-candidates-v1'?
           replayCandidates(body,nav,geometryFor(ood?caseId:null),ood?OodEpisode:undefined):(body.schema==='fire-episode-v2'?replay:replayThermal)(body,nav);
         body.replayComparison=compareReplayState(restored.state(),body.final);
         const expectedPolicy=comparison?.policyByRun?.[run]??(hybridRun?'H_hybrid':localRun?run.slice(4).split('-')[0]:run?.at(-1));
@@ -222,7 +238,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         if(comparison&&((!runGateway&&!localRun&&!commanderRun)||body.modelRun?.comparisonRun!==run||
           savedExperimentGroup!==expectedPolicy&&!cloudPolicyRecord))throw Error('comparison save mismatch');
         if(localRun&&(body.modelRun?.cloudCallCount!==0||body.modelRun?.calls.some(c=>!c.local&&!c.error||c.local?.upgraded)))throw Error('unexpected remote inference in local comparison');
-        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(caseId==='DEMO01'?path.join(root,'outputs/fire_demo_showcase/runs'):path.join(out,ood?'stage3b_ood/interactive-runs':'runs'),new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
+        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(nav01?path.join(root,'outputs/fire_demo_showcase/nav01/runs'):caseId==='DEMO01'?path.join(root,'outputs/fire_demo_showcase/runs'):path.join(out,ood?'stage3b_ood/interactive-runs':'runs'),new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
         fs.mkdirSync(runDir,{recursive:!runGateway&&!localRun&&!commanderRun});fs.mkdirSync(path.join(runDir,'source'),{recursive:true});
         body.implementation={};for(const name of sourceNames){const bytes=fs.readFileSync(path.join(dir,name)),target=path.join(runDir,'source',name);body.implementation[name]=hash(bytes);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);}
         for(let i=0;i<body.observations.length;i++){

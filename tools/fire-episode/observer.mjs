@@ -172,3 +172,7 @@ export function createObserver(){
  reset();
  return {stage,reset,begin,inspect(t,inspection){t.inspection=inspection;t.status=t.preview?'未调用模型':'等待响应';startedAt=performance.now();update(t);},reply(t,reply){t.reply=reply;t.inspection=reply.inspection??t.inspection;t.status=reply.ok?'返回动作':'请求失败';update(t);},executing(t,action,source){t.status='执行动作';t.execution={source,action,status:'执行中'};update(t);},taskProgress(t,task){if(!t||!task)return;t.status=`执行中 · ${((task.elapsedTicks??0)*.05).toFixed(1)} s`;t.execution={...(t.execution??{}),task:structuredClone(task),status:'执行中'};update(t);},executed(t,result){t.status='已完成';t.execution={...t.execution,status:'已完成',result:structuredClone(result)};update(t);},error(t,message){t.status='检查失败';t.reply={ok:false,error:message};update(t);},get count(){return turns.length;}};
 }
+
+export function appendNavEvent(list,time,text){
+ const entry=document.createElement('li');entry.textContent=time.toFixed(2)+' s · '+text;list.append(entry);
+}
