@@ -1,0 +1,8 @@
+{
+  "schema": "fire-showcase-layout-v1",
+  "sourcePosition": [5.5, 0.59, -2.15],
+  "description": "Living-room sofa seat/back junction beside the floor lamp",
+  "fixedCamera": {"position": [5.2, 2.25, -4.0], "target": [5.0, 0.8, -2.1]},
+  "fire": {"lower": [4.6, 0.42, -3.0], "upper": [6.4, 2.82, -1.3], "cellSize": 0.025, "fps": 6, "frames": 60},
+  "spray": {"lower": [-0.30, -0.30, -0.05], "upper": [0.30, 0.30, 1.35], "cellSize": 0.025, "fps": 12, "frames": 30}
+}

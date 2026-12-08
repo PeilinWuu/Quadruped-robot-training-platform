@@ -14,9 +14,63 @@ import {DEVELOPMENT} from './suite.mjs';
 import {CommanderGateway,parseDirective} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OodEpisode} from './ood-suite.mjs';
 import {VisualGeometry,groundPixel,visualTargetRegistration} from './visual-geometry.mjs';
+import {validateSprayMetadata,sprayEnvelope} from './showcase-volume-contract.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
 const make=(config={})=>new CandidateEpisode(nav,geometry,config,17,'test');
+test('a depth hit on a low sofa seat yields reachable observation and eligible work poses',()=>{
+ const e=make(),anchor=[5.400502,.547317,-2.144016];
+ const bytes=fs.readFileSync(new URL('../../outputs/fire_app_demo/visual-geometry.bin',import.meta.url));
+ const depth=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),{});
+ const registration=visualTargetRegistration({anchor,geometry,depthGeometry:depth});
+ e.registerVisualTarget(registration);
+ const poses=e.candidates().candidates.filter(p=>p.target===registration.id);
+ for(const role of ['observe','work']){
+  const pose=poses.find(p=>p.role===role);
+  assert.ok(pose,role);
+  assert.ok(nav.path(e.robot,pose.position));
+  assert.deepEqual(pose.lookAt,anchor);
+  if(role==='work')assert.ok(workEligibility(nav,e.geometry,pose.position,registration.id,false).ok);
+ }
+});
+test('DEMO01 is unregistered at start, shares the bake anchor and replays dose-dependent visuals exactly',()=>{
+ const {config,seed}=getOodCase('DEMO01'),layout=JSON.parse(fs.readFileSync(new URL('showcase/demo-layout.json',import.meta.url)));
+ assert.deepEqual(config.ood.sourcePosition,layout.sourcePosition);
+ assert.equal(layout.fire.cellSize,.025);
+ const grid=layout.fire.upper.map((v,i)=>Math.ceil((v-layout.fire.lower[i])/layout.fire.cellSize));
+ assert.ok(grid[1]*grid[2]<=8192,'fixed-grid volume atlas fits conservative WebGL texture size');
+ const viewer=fs.readFileSync(new URL('demo-viewer.mjs',import.meta.url),'utf8');
+ assert.ok(!viewer.includes("surfaceProp('Showcase fabric patch'"),'no opaque proxy on rug');
+ assert.ok(viewer.includes("row.sofa&&episode.ood?.scene==='living-room-showcase'"),'sofa thermal material is showcase only');
+ const e=new OodEpisode(nav,structuredClone(geometry),config,seed,'showcase-replay');
+ assert.deepEqual(Object.keys(e.geometry.targets).sort(),['stove','tv']);
+ const bytes=fs.readFileSync(new URL('../../outputs/fire_app_demo/visual-geometry.bin',import.meta.url));
+ const depth=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),{});
+ e.registerVisualTarget(visualTargetRegistration({anchor:layout.sourcePosition,geometry,depthGeometry:depth}));
+ const work=e.candidates().candidates.filter(c=>c.target==='visual_target_1'&&c.role==='work');
+ assert.ok(work.length>=2);assert.ok(work.every(c=>nav.free(c.position)&&c.distanceToTarget>=.8&&c.distanceToTarget<=1.6));
+ act(e,{type:'moveTo',viewpoint:work[0].id});act(e,{type:'wait',duration:6});
+ const before=e.sourceFields().flame;act(e,{type:'suppress',target:'visual_target_1',duration:2});
+ assert.ok(e.sourceFields().flame>0&&e.sourceFields().flame<before);
+ act(e,{type:'suppress',target:'visual_target_1',duration:5});
+ assert.equal(e.sourceFields().flame,0);assert.ok(e.sourceFields().smoke>0);assert.equal(e.misappliedResource,0);
+ act(e,{type:'report',conclusion:'unresolved'});
+ const restored=replayCandidates(e.export(),nav,geometry,OodEpisode);
+ assert.deepEqual(restored.state(),e.state());assert.deepEqual(restored.events,e.events);
+});
+test('spray metadata validates grid, non-emission, filenames and hashes; fade is bounded',()=>{
+ const meta={schema:'houdini-pyro-browser-v1',renderProfile:'showcase-spray-v1',coordinateSpace:'nozzle-local-positive-z',
+  emission:false,loop:true,dimensions:[24,24,56],fps:12,frames:[{file:'frame_000.bin',sha256:'a'.repeat(64)}],
+  fieldScales:[5,1,2],worldLower:[-.3,-.3,-.05],worldUpper:[.3,.3,1.35],nominalLength:1.3};
+ assert.equal(validateSprayMetadata(meta),24*24*56*4);
+ for(const bad of [{emission:true},{dimensions:[0,24,56]},{fps:NaN},{worldUpper:[0,0,-1]},
+  {frames:[{file:'../private.bin',sha256:'a'.repeat(64)}]},{frames:[{file:'frame_000.bin',sha256:'wrong'}]}])
+  assert.throws(()=>validateSprayMetadata({...meta,...bad}));
+ assert.equal(sprayEnvelope({active:true,simTime:2,lastActiveTime:null}),1);
+ assert.equal(sprayEnvelope({active:false,simTime:2,lastActiveTime:null}),0);
+ assert.ok(Math.abs(sprayEnvelope({active:false,simTime:2.2,lastActiveTime:2})-.5)<1e-10);
+ assert.equal(sprayEnvelope({active:false,simTime:3,lastActiveTime:2}),0);
+});
 function act(e,a){const result=e.command(a);while(e.pending&&!e.done)e.step();return result;}
 function imageInput(e){
  const base=new URL('../../outputs/fire_episode_v2/',import.meta.url),row=JSON.parse(fs.readFileSync(new URL('candidates/steps.jsonl',base),'utf8').split('\n')[0]);

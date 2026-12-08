@@ -20,6 +20,11 @@ const CASES = {
   ood:{version:OOD_VERSION,scene:'unregistered-table-fire',source:'visual_target_1',sourcePosition:[5.3,1.08,-3.1],
    abnormal:true,idleHeat:0,initialTarget:'tv',onset:4},
  }},
+ DEMO01:{label:'DEMO01 · 客厅实景灭火演示',seed:620441,config:{
+  scenario:'tv-benign',effectiveness:.65,thermalCoolingSeconds:7,reignite:false,smokeDecay:3,
+  ood:{version:OOD_VERSION,scene:'living-room-showcase',source:'visual_target_1',sourcePosition:[5.5,.59,-2.15],
+   abnormal:true,idleHeat:0,initialTarget:'tv',onset:4},
+ }},
 };
 export const OOD_CASES = Object.keys(CASES);
 export function getOodCase(id) {
@@ -69,6 +74,11 @@ export class OodEpisode extends CandidateEpisode {
   const on=this.abnormal&&this.time>=this.sourceOnset;
   const age=this.extinguishedAt===null?0:this.time-this.extinguishedAt;
   const flame=on&&this.extinguishedAt===null?1:0;
+  // DEMO01-only visual response. Environment rendering/scoring stays outside policy inputs.
+  if(this.ood.scene==='living-room-showcase')return {
+   flame:flame*(1-.9*Math.min(1,this.dose/4)),smoke:on?(flame?1:Math.exp(-age/this.config.smokeDecay)):0,
+   smokeColor:flame?[.18,.19,.20]:[.66,.69,.71],
+   sourceTime:Math.min(Math.max(0,(this.extinguishedAt??this.time)-this.sourceOnset),9.8)};
   return {flame,smoke:on?(flame?1:Math.exp(-age/this.config.smokeDecay)):0,
    sourceTime:Math.min(this.extinguishedAt??this.time,10)};
  }

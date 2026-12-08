@@ -50,7 +50,12 @@ export class VisualGeometry{
 
 export function visualTargetRegistration({id='visual_target_1',anchor,geometry,depthGeometry,opaqueBoxes=[]}){
  if(!Array.isArray(anchor)||anchor.length!==3||!anchor.every(Number.isFinite))throw Error('invalid visual target anchor');
- const samples=[-.12,0,.12].flatMap(dx=>[-.12,0,.12].map(dz=>[anchor[0]+dx,anchor[1],anchor[2]+dz]));
+ // Test visibility of the volume above the support. Keep the actual depth hit
+ // as the aim point. Rotated rings sample each height from three sides.
+ const samples=[.08,.16,.24].flatMap((height,layer)=>[0,1,2].map(side=>{
+  const angle=(side/3+layer/9)*2*Math.PI;
+  return [anchor[0]+.10*Math.cos(angle),anchor[1]+height,anchor[2]+.10*Math.sin(angle)];
+ }));
  const visibleByCell=geometry.cells.map(cell=>{
   const origin=[cell.position[0],geometry.cameraHeight,cell.position[1]];
   return samples.flatMap((point,index)=>depthGeometry.visible(origin,point,false,.04,{opaqueBoxes})?[index]:[]);
@@ -76,7 +81,7 @@ export function groundPixel(packet,point,geometry,screenPresent,{floor=false,opa
 
 // An emissive plume is transparent to the depth pass. Use only the connected
 // RGB change at the commanded pixel to estimate its footprint on opaque geometry.
-export function groundVisualDirective(packet,point,geometry,screenPresent,{opaqueBoxes=[],pixels,reference}={}){
+export function groundVisualDirective(packet,point,geometry,screenPresent,{opaqueBoxes=[],pixels,reference,seedRadiusPixels=4}={}){
  const project=uv=>groundPixel(packet,uv,geometry,screenPresent,{opaqueBoxes});
  const direct=project(point),{width:w,height:h}=packet;
  if(!pixels||!reference||pixels.length!==4*w*h||reference.length!==pixels.length)return direct;
@@ -86,7 +91,11 @@ export function groundVisualDirective(packet,point,geometry,screenPresent,{opaqu
   return r>140&&r>1.12*g&&g>1.15*b&&Math.abs(r-reference[j])+Math.abs(g-reference[j+1])+Math.abs(b-reference[j+2])>65;
  }
  let seed=-1,best=Infinity;
- for(let y=Math.max(0,y0-4);y<=Math.min(h-1,y0+4);y++)for(let x=Math.max(0,x0-4);x<=Math.min(w-1,x0+4);x++){
+ // Optional rendered-demo tolerance for coarse normalized clicks. The search
+ // remains local (at most 2% of the shorter image edge), image-only and requires
+ // a changed warm component plus a stable foreground support. Default is frozen.
+ const radius=Number.isFinite(seedRadiusPixels)?Math.max(4,Math.min(Math.round(seedRadiusPixels),Math.ceil(Math.min(w,h)*.02))):4;
+ for(let y=Math.max(0,y0-radius);y<=Math.min(h-1,y0+radius);y++)for(let x=Math.max(0,x0-radius);x<=Math.min(w-1,x0+radius);x++){
   const d=(x-x0)**2+(y-y0)**2;
   if(d<best&&warmChange(y*w+x)){best=d;seed=y*w+x;}
  }

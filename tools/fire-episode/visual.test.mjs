@@ -32,6 +32,16 @@ test('camera pixel convention: center forward, image right and top have correct 
  const p={width:960,height:540,fov:65,pose:{position:[0,0,0],target:[0,0,-1]}};
  assert.deepEqual(cameraRay(p,[.5,.5]).direction,[0,0,-1]);assert.ok(cameraRay(p,[.8,.2]).direction[0]>0);assert.ok(cameraRay(p,[.8,.2]).direction[1]>0);
 });
+test('optional demo click tolerance stays local and requires changed RGB plus foreground support',()=>{
+ const packet={valid:true,width:600,height:400},point=[.45,.4],pixels=new Uint8Array(600*400*4);
+ for(let y=140;y<=160;y++)for(let x=276;x<=300;x++)pixels.set([230,130,20,255],(y*600+x)*4);
+ const geometry={depth:(_,uv)=>{const distance=uv[1]<.41?4:1;return {distance,position:[0,0,distance],surface:'static-mesh'};}};
+ const locate=(seedRadiusPixels,reference=new Uint8Array(pixels.length),p=point)=>groundVisualDirective(packet,p,geometry,false,{pixels,reference,seedRadiusPixels});
+ assert.deepEqual(locate(4).anchor,[0,0,4]);
+ assert.deepEqual(locate(8).anchor,[0,0,1]);
+ assert.deepEqual(locate(8,pixels).anchor,[0,0,4]);
+ assert.deepEqual(locate(999,undefined,[.2,.4]).anchor,[0,0,4]);
+});
 test('real room depth grounds a visible floor pixel and produces a collision-free local stop',()=>{
  const e=make(),p=observe(e),r=resolveVisualMove({action:move(e),packets:p,robot:e.robot,nav,geometry:depth,screenPresent:false});
  assert.equal(r.ok,true);assert.ok(Math.abs(r.anchor[1]-.026)<1e-5);assert.ok(r.snap<=.45);assert.ok(r.pathLength<=6);

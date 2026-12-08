@@ -24,6 +24,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
   'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
+sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
 let depthGeometryCache;
 function loadDepthGeometry(){
  if(!depthGeometryCache){const bytes=fs.readFileSync(path.join(out,'visual-geometry.bin')),meta=JSON.parse(fs.readFileSync(path.join(out,'visual-geometry.json')));if(hash(bytes)!==meta.sha256)throw Error('visual geometry checksum mismatch');depthGeometryCache=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),meta);}
@@ -38,6 +39,16 @@ function assets(){
     if(path.basename(name)!==name)throw Error('unsafe volume asset');map.set('/fire-demo-data/volume/'+name,path.join(volume,name));
   }
   for(const name of ['visual-geometry.bin','visual-geometry.json'])map.set('/fire-demo-data/'+name,path.join(out,name));
+  // Explicit metadata allowlist; never expose arbitrary files beneath outputs/.
+  for(const kind of ['fire_volume','spray_volume']){
+    const directory=path.join(root,'outputs/fire_demo_showcase',kind),metadata=path.join(directory,'metadata.json');
+    if(!fs.existsSync(metadata))continue;
+    const data=JSON.parse(fs.readFileSync(metadata,'utf8'));
+    for(const name of ['metadata.json',...data.frames.map(frame=>frame.file)]){
+      if(path.basename(name)!==name||! /^(metadata\.json|frame_\d{3}\.bin)$/.test(name))throw Error('unsafe showcase asset');
+      map.set('/fire-showcase-data/'+kind+'/'+name,path.join(directory,name));
+    }
+  }
   return map;
 }
 export function demoMiddleware({gateway:providedGateway,candidateGateway:providedCandidateGateway,visualGateway:providedVisualGateway,localVision:providedLocalVision,localPolicy:providedLocalPolicy,comparison,offline=process.env.FIRE_DEMO_OFFLINE==='1'}={}) {
@@ -211,7 +222,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         if(comparison&&((!runGateway&&!localRun&&!commanderRun)||body.modelRun?.comparisonRun!==run||
           savedExperimentGroup!==expectedPolicy&&!cloudPolicyRecord))throw Error('comparison save mismatch');
         if(localRun&&(body.modelRun?.cloudCallCount!==0||body.modelRun?.calls.some(c=>!c.local&&!c.error||c.local?.upgraded)))throw Error('unexpected remote inference in local comparison');
-        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(out,ood?'stage3b_ood/interactive-runs':'runs',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
+        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(caseId==='DEMO01'?path.join(root,'outputs/fire_demo_showcase/runs'):path.join(out,ood?'stage3b_ood/interactive-runs':'runs'),new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
         fs.mkdirSync(runDir,{recursive:!runGateway&&!localRun&&!commanderRun});fs.mkdirSync(path.join(runDir,'source'),{recursive:true});
         body.implementation={};for(const name of sourceNames){const bytes=fs.readFileSync(path.join(dir,name)),target=path.join(runDir,'source',name);body.implementation[name]=hash(bytes);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);}
         for(let i=0;i<body.observations.length;i++){

@@ -5,7 +5,7 @@ const fragment=`precision highp float;
 #include "screenDepthPS"
 varying vec3 vWorld;uniform vec3 view_position;uniform vec3 uLower;uniform vec3 uUpper;uniform vec3 uGrid;uniform vec3 uScales;
 uniform sampler2D uA;uniform sampler2D uB;uniform sampler2D uRamp;uniform vec2 uResolution;uniform vec2 uColorRange;
-uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;
+uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;uniform vec3 uSmokeColor;uniform float uShowcase;
 vec4 sampleField(sampler2D tex,vec3 uv){
  vec3 p=clamp(uv*uGrid-.5,vec3(0.),uGrid-1.),b=floor(p),f=fract(p);vec4 value=vec4(0.);
  for(int z=0;z<2;z++)for(int y=0;y<2;y++)for(int x=0;x<2;x++){
@@ -28,10 +28,16 @@ void main(){
   float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
   vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
   L+=T*color*flame*uIntensity*ds;
-  T*=exp(-(density+flame*.4)*ds);if(T<.005)break;
+  T*=exp(-(density+flame*mix(.4,100.,uShowcase))*ds);if(T<.005)break;
  }
  vec3 display=pow(vec3(1.)-exp(-L),vec3(1./2.2));
- gl_FragColor=vec4(vec3(.18,.19,.20)*(1.-T)+display,1.-T);
+ if(uShowcase>.5){
+  // Hue-preserving exposure and premultiplied emission on bright upholstery.
+  // Channel-wise saturation plus additive blending erased orange flame detail.
+  float peak=max(L.r,max(L.g,L.b));
+  display=L/max(peak,1e-5)*(1.-exp(-peak))*(1.-T);
+ }
+ gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
 }`;
 export async function createVolume(app,base,progress=()=>{}){
  const meta=await fetch(base+'/metadata.json').then(r=>r.json()),[w,h,d]=meta.dimensions;
@@ -48,7 +54,11 @@ export async function createVolume(app,base,progress=()=>{}){
  const data=ramp.lock();meta.pyroLook.colorRamp.forEach((c,i)=>{for(let j=0;j<3;j++)data[i*4+j]=Math.round(Math.min(1,c[j])*255);data[i*4+3]=255;});ramp.unlock();
  const mat=new pc.ShaderMaterial({uniqueName:'episode-tv-volume',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:vertex,fragmentGLSL:fragment});
  mat.blendType=pc.BLEND_PREMULTIPLIED;mat.cull=pc.CULLFACE_FRONT;mat.depthTest=false;mat.depthWrite=false;
- for(const [key,v] of Object.entries({uLower:meta.worldLower,uUpper:meta.worldUpper,uGrid:meta.dimensions,uScales:meta.fieldScales,uRamp:ramp,uColorRange:meta.pyroLook.colorRange,uDensity:meta.pyroLook.densityScale,uIntensity:meta.pyroLook.intensityScale}))mat.setParameter(key,v);
+ mat.setParameter('uShowcase',meta.renderProfile==='showcase-fire-v1'?1:0);
+ // Showcase uses the native reference look with explicit display exposure to
+ // preserve coloured flame detail. Frozen benchmark mapping stays unchanged.
+ const exposure=meta.renderProfile==='showcase-fire-v1'?(meta.pyroLook.displayExposure??1):1;
+ for(const [key,v] of Object.entries({uLower:meta.worldLower,uUpper:meta.worldUpper,uGrid:meta.dimensions,uScales:meta.fieldScales,uRamp:ramp,uColorRange:meta.pyroLook.colorRange,uDensity:meta.pyroLook.densityScale,uIntensity:meta.pyroLook.intensityScale*exposure}))mat.setParameter(key,v);
  const entity=new pc.Entity('TV cached Pyro');entity.addComponent('render',{type:'box',material:mat});entity.enabled=false;
  entity.setPosition(...meta.worldLower.map((v,i)=>(v+meta.worldUpper[i])/2));entity.setLocalScale(...meta.worldLower.map((v,i)=>meta.worldUpper[i]-v));app.root.addChild(entity);
  const indices=[-1,-1];
@@ -62,7 +72,7 @@ export async function createVolume(app,base,progress=()=>{}){
    const pos=Math.min(frames.length-1,fields.sourceTime*meta.fps),a=Math.floor(pos),b=Math.min(a+1,frames.length-1);
    [a,b].forEach((idx,i)=>{if(indices[i]!==idx){textures[i].lock().set(frames[idx]);textures[i].unlock();indices[i]=idx;}});
    mat.setParameter('uA',textures[0]);mat.setParameter('uB',textures[1]);mat.setParameter('uMix',pos-a);
-   mat.setParameter('uSmoke',fields.smoke);mat.setParameter('uFlame',fields.flame);mat.setParameter('uResolution',[app.graphicsDevice.width,app.graphicsDevice.height]);
+   mat.setParameter('uSmoke',fields.smoke);mat.setParameter('uFlame',fields.flame);mat.setParameter('uSmokeColor',fields.smokeColor??[.18,.19,.20]);mat.setParameter('uResolution',[app.graphicsDevice.width,app.graphicsDevice.height]);
    entity.enabled=fields.smoke>1e-4||fields.flame>1e-4;
  }};
 }
