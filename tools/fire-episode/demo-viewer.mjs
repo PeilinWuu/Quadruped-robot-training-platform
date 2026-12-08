@@ -474,9 +474,7 @@ async function act(action,{onProgress=null,progressTicks=20}={}){
 function shouldContinueImmediateSpray(target){
  if(!target||episode.proprioception().resources<1||!episode.canSuppress(target).ok)return false;
  const latest=publicFrames.at(-1);
- if(!latest?.valid||latest.target!==target||latest.visibility<.222||!(latest.thermal?.hotPixels>0))return false;
- const prev=publicFrames.slice(0,-1).findLast(f=>f.valid&&f.target===target&&f.visibility>=.222&&Number.isFinite(f.thermal?.peakRelative));
- return latest.thermal.peakRelative>=.92||Boolean(prev&&latest.thermal.peakRelative>=prev.thermal.peakRelative-.02);
+ return Boolean(latest?.valid&&latest.target===target&&latest.visibility>=.222&&latest.thermal?.hotPixels>0);
 }
 const localToolNames={visualMove:'navigate_to_visual_point',moveTo:'navigate_to_waypoint',survey:'survey_targets',wait:'wait_and_observe',suppress:'run_suppression_skill',suppressAndVerify:'suppress_and_verify',report:'report_episode'};
 async function callLocalExecutor(action,options={}){
