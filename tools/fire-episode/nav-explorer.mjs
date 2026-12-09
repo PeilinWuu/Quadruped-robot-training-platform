@@ -2,7 +2,7 @@ import {scanHit,VIEWS} from './online-mapper.mjs';
 
 // Renderer supplies synchronized public images and ranges. The explorer has no
 // access to the collision mesh, the authored source location, or room labels.
-export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,drawMap,stopped}){
+export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,drawMap,stopped,packPackets}){
  const history=[],calls=[];
  if(!alarm)return {reason:'no-fixed-rgb-alarm',calls};
  while(!episode.done&&!stopped()){
@@ -20,7 +20,8 @@ export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,
   drawMap();
   if(calls.length>=8)return {reason:'navigation-budget',calls};
   const captureTick=episode.tick;
-  const reply=await decide({episodeId:episode.id,history,packets:[alarm,...VIEWS.map(view=>({sensorId:view,tick:captureTick,image:views.get(view).image}))]});
+  const packets=packPackets?await packPackets({alarm,views,tick:captureTick}):[alarm,...VIEWS.map(view=>({sensorId:view,tick:captureTick,image:views.get(view).image}))];
+  const reply=await decide({episodeId:episode.id,history,packets});
   const record={captureTick,latencyMs:reply.latencyMs,callId:reply.callId,usage:reply.usage,action:reply.action,from:[...episode.robot]};
   calls.push(record);
   if(!reply.ok||!reply.action){

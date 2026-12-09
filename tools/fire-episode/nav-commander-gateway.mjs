@@ -3,6 +3,8 @@ import {CandidateGateway} from './candidate-gateway.mjs';
 import {requestBody} from './model-gateway.mjs';
 import {VIEWS} from './online-mapper.mjs';
 const prompt=readFileSync(new URL('nav-commander-prompt.txt',import.meta.url),'utf8');
+const compactPrompt=readFileSync(new URL('nav-commander-compact-prompt.txt',import.meta.url),'utf8');
+const DATA_IMAGE=/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
 export const NAV_BUDGET=8;
 export function parseNavigation(body){
  const choice=body.choices?.[0];
@@ -19,21 +21,25 @@ export class NavCommanderGateway extends CandidateGateway{
  constructor(options){super({...options,prompt});this.counts=new Map();}
  promptFor(){return prompt;}
  cleanInput(raw){
-  const names=['fixed-rgb',...VIEWS];
+  const compact=Array.isArray(raw.packets)&&raw.packets.length===2&&raw.packets[1]?.sensorId==='quad-views';
+  const names=compact?['fixed-rgb','quad-views']:['fixed-rgb',...VIEWS];
   const packets=names.map((sensorId,i)=>{
    const p=raw.packets?.[i];
-   if(p?.sensorId!==sensorId||!Number.isInteger(p.tick)||p.tick<0||typeof p.image!=='string'||p.image.length>6*1024*1024||!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(p.image))throw Error('invalid navigation image');
-   if(i>1&&p.tick!==raw.packets[1].tick)throw Error('asynchronous onboard views');
+   if(p?.sensorId!==sensorId||!Number.isInteger(p.tick)||p.tick<0||typeof p.image!=='string'||p.image.length>6*1024*1024||!DATA_IMAGE.test(p.image))throw Error('invalid navigation image');
+   if(!compact&&i>1&&p.tick!==raw.packets[1].tick)throw Error('asynchronous onboard views');
    return {valid:true,sensorId,tick:p.tick,image:p.image};
   });
   const history=raw.history;
-  if(raw.packets.length!==5||!Array.isArray(history)||history.length>NAV_BUDGET)throw Error('invalid navigation history');
-  return {packets,steps:history.length,history:history.slice(-4).map(r=>{
+  if(raw.packets.length!==names.length||!Array.isArray(history)||history.length>NAV_BUDGET)throw Error('invalid navigation history');
+  return {packets,compact,steps:history.length,history:history.slice(-4).map(r=>{
    if(!['arrived','turned','blocked','depth-out-of-range','not-floor','no-progress','invalid-point-format'].includes(r.receipt))throw Error('invalid navigation receipt');
    return {receipt:r.receipt,view:VIEWS.includes(r.view)?r.view:null,point:Array.isArray(r.point)&&r.point.length===2&&r.point.every(Number.isFinite)?r.point:null};
   })};
  }
- buildRequest(input){return requestBody(input,this.config,prompt);}
+ buildRequest(input){
+  const cfg=input.compact?{...this.config,maxTokens:Math.min(this.config.maxTokens??256,120)}:this.config;
+  return requestBody(input,cfg,input.compact?compactPrompt:prompt);
+ }
  parseAction(body){return parseNavigation(body);}
  decide(raw){
   if(!/^[a-zA-Z0-9-]{1,100}$/.test(raw.episodeId??''))throw Error('invalid navigation episode');

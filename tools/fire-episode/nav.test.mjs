@@ -78,4 +78,20 @@ test('navigation schema and eight-call budget apply to the actual five-image req
  assert.throws(()=>gateway.decide({episodeId:'budget',packets,history:[]}),/budget/);assert.equal(calls,8);}
  finally{fs.rmSync(traceDirectory,{recursive:true,force:true});}
 });
+test('compact two-JPEG quad montage protocol sends two images and concise prompt',async()=>{
+ const directive={thought:'右门可行',directive:'point_navigate',view:'right',point:[.65,.75]};
+ const body={choices:[{finish_reason:'stop',message:{content:JSON.stringify(directive)}}]};
+ const traceDirectory=fs.mkdtempSync(path.join(os.tmpdir(),'nav-compact-'));
+ const gateway=new NavCommanderGateway({config:{baseUrl:'https://example.com/v1',model:'test',timeoutMs:1000,maxCallsPerServerSession:4},apiKey:'fixture',traceDirectory,
+  fetchImpl:async(_,request)=>{
+   const parsed=JSON.parse(request.body);
+   assert.equal(parsed.messages[1].content.filter(x=>x.type==='image_url').length,2);
+   assert.ok(parsed.messages[0].content.includes('2×2拼图'));
+   assert.ok((parsed.max_tokens??999)<=120);
+   return new Response(JSON.stringify(body));
+  }});
+ const packets=[{sensorId:'fixed-rgb',tick:120,image:'data:image/jpeg;base64,YQ=='},{sensorId:'quad-views',tick:120,image:'data:image/jpeg;base64,YQ=='}];
+ try{const res=await gateway.decide({episodeId:'compact-1',packets,history:[]});assert.equal(res.ok,true);assert.deepEqual(res.action,directive);}
+ finally{fs.rmSync(traceDirectory,{recursive:true,force:true});}
+});
 

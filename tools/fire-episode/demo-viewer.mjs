@@ -57,9 +57,29 @@ async function acquireView(viewName){
   return {rgb,image,thermal,scan,width:canvas.width,height:canvas.height};
  }finally{scanPose=null;capturing=false;}
 }
+async function loadDataImage(src){const img=new Image();img.src=src;await img.decode();return img;}
+async function packCompactNavPackets({alarm,views,tick}){
+ const toJpeg=(w,h,draw)=>{const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));return c.toDataURL('image/jpeg',.78);};
+ const alarmImg=await loadDataImage(alarm.image);
+ const alarmJpeg=toJpeg(512,288,ctx=>ctx.drawImage(alarmImg,0,0,512,288));
+ const imgs=await Promise.all(['front','right','back','left'].map(v=>loadDataImage(views.get(v).image)));
+ const quadJpeg=toJpeg(768,432,ctx=>{
+  const tw=384,th=216,labels=['front','right','back','left'],pos=[[0,0],[tw,0],[0,th],[tw,th]];
+  imgs.forEach((img,i)=>{
+   const [x,y]=pos[i];ctx.drawImage(img,x,y,tw,th);
+   ctx.fillStyle='rgba(8,12,20,.82)';ctx.fillRect(x+6,y+6,76,22);
+   ctx.fillStyle='#fde047';ctx.font='bold 14px sans-serif';ctx.fillText(labels[i],x+12,y+22);
+  });
+  ctx.strokeStyle='#ffffff';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(tw,0);ctx.lineTo(tw,th*2);ctx.moveTo(0,th);ctx.lineTo(tw*2,th);ctx.stroke();
+ });
+ return [{sensorId:'fixed-rgb',tick:alarm.tick,image:alarmJpeg},{sensorId:'quad-views',tick,image:quadJpeg}];
+}
 async function runNavExplorer(){
  const alarm=modelRun.triggerReason==='fixed-rgb-anomaly'?{sensorId:'fixed-rgb',tick:lastPackets[0].tick,image:lastPackets[0].image}:null;
+ const legacyPack=new URLSearchParams(location.search).get('navPack')==='legacy';
  const result=await exploreFromAlarm({episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
+  packPackets:legacyPack?undefined:packCompactNavPackets,
   stopped:()=>stopRequested,notify:text=>appendNavEvent($('nav-events'),episode.time,text),
   decide:async input=>{
    const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
