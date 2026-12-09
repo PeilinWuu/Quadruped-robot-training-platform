@@ -26,7 +26,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
   'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
-sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt');
+sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt','nav-commander-compact-prompt.txt','cinematic-director.mjs');
 sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
 let depthGeometryCache;
 function loadDepthGeometry(){

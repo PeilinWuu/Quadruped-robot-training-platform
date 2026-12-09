@@ -30,6 +30,7 @@ import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,revi
 import {createVolume} from './volume.mjs';
 import {createSprayVolume} from './spray-volume.mjs';
 import {createExtinguisherRig} from './extinguisher-rig.mjs';
+import {createFireAmbience,CinematicDirector} from './cinematic-director.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
 import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
@@ -37,11 +38,19 @@ import {GO2_JOINT_NAMES} from '../../src/features/gaussian-viewer/robot/go2RigDe
 const $=id=>document.getElementById(id),canvas=$('scene');
 const observer=createObserver();
 const navScene=new URLSearchParams(location.search).get('scene')==='NAV01';
-let scanPose=null;
+const showcaseMode=new URLSearchParams(location.search).get('showcase')==='1';
+if(showcaseMode){document.body.classList.add('showcase-mode');if($('showcase-hud'))$('showcase-hud').hidden=false;}
+let scanPose=null,lastHudSubtitle='点击右上角「运行演示」，观看机器狗在无先验地图下自主走出厨房、定位并扑灭客厅沙发火情',lastHudTag='FIRE-RUA';
+function setHudSubtitle(tag,text){
+ lastHudTag=tag;lastHudSubtitle=text;
+ if($('hud-sub-tag'))$('hud-sub-tag').textContent=tag;
+ if($('hud-sub-text'))$('hud-sub-text').textContent=text;
+}
 function drawOnlineMap(){
  const image=episode.nav.renderLocalMapImage(episode.robot,episode.heading);
  const node=$('nav-map');node.width=image.width;node.height=image.height;
  node.getContext('2d').putImageData(new ImageData(image.data,image.width,image.height),0,0);
+ if($('hud-map')){const hctx=$('hud-map').getContext('2d');hctx.imageSmoothingEnabled=false;hctx.clearRect(0,0,160,160);hctx.drawImage(node,0,0,160,160);}
 }
 async function acquireView(viewName){
  const pose=viewPose(episode.robot,episode.heading,viewName);
@@ -86,7 +95,7 @@ async function runNavExplorer(){
    packPackets:legacyPack?undefined:packCompactNavPackets,
    canHandoff:()=>Boolean(findWork()),
    maxCalls:8-allCalls.length,initialHistory,
-   stopped:()=>stopRequested,notify:text=>appendNavEvent($('nav-events'),episode.time,text),
+   stopped:()=>stopRequested,notify:text=>{appendNavEvent($('nav-events'),episode.time,text);if(showcaseMode){if(text.includes(' · ')){const i=text.lastIndexOf(' · ');setHudSubtitle('MLLM 思考',`${text.slice(0,i)}  [${text.slice(i+3)}]`);}else if(text.includes('写入在线地图')){setHudSubtitle('本地接管',text);}}},
    decide:async input=>{
     const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
     const answer=await response.json();episode.elapse((performance.now()-start)/1000);
@@ -114,12 +123,28 @@ async function runNavExplorer(){
 }
 const visualRgbReferences=new Map();
 const orbit=new DemoOrbit();let scenePaused=false,scriptActive=false,scriptStop=false,serviceAvailable=false,exportUrl=null;
-attachOrbit($('live-spectator'),orbit);
+const director=new CinematicDirector();director.enabled=showcaseMode;
+let directorLastNow=performance.now()/1000;
+function syncCinematicButtons(){
+ if($('cinematic-toggle'))$('cinematic-toggle').textContent=director.enabled?'电影运镜：开':'电影运镜：关';
+ if($('hud-cinematic'))$('hud-cinematic').textContent=director.enabled?'🎬 运镜：开':'🎬 运镜：关';
+}
+attachOrbit($('live-spectator'),orbit,()=>{if(director.enabled){director.enabled=false;syncCinematicButtons();}});
 function resetShowcaseOrbit(){
  orbit.reset(episode?.kitchen);
  if(episode?.ood?.scene==='living-room-showcase'){
   orbit.target=[5.35,.68,-2.55];orbit.yaw=2.02;orbit.pitch=.54;orbit.distance=1.98;
  }
+ director.reset({isNav:navScene});
+ syncCinematicButtons();
+}
+if($('cinematic-toggle'))$('cinematic-toggle').onclick=()=>{director.enabled=!director.enabled;if(director.enabled)director.initialized=false;syncCinematicButtons();};
+if($('hud-cinematic'))$('hud-cinematic').onclick=()=>{director.enabled=!director.enabled;if(director.enabled)director.initialized=false;syncCinematicButtons();};
+if($('hud-run'))$('hud-run').onclick=()=>$('model-run').click();
+if($('hud-reset'))$('hud-reset').onclick=()=>$('reset').click();
+if($('hud-scene')){
+ $('hud-scene').value=navScene?'NAV01':'DEMO01';
+ $('hud-scene').onchange=()=>{const v=$('hud-scene').value;location.assign(`${location.pathname}?${v==='NAV01'?'scene=NAV01&':''}showcase=1`);};
 }
 $('orbit-reset').onclick=resetShowcaseOrbit;
 $('orbit-robot').onclick=()=>{if(episode)orbit.focus([episode.robot[0],.5,episode.robot[1]]);};
@@ -204,11 +229,12 @@ const oodCase=()=>navScene||OOD_CASES.includes($('scenario').value);
 const viewSource=()=>episode instanceof OodEpisode?episode.sourceFields():episode.fields();
 const fixedEvidenceTarget=()=>episode instanceof OodEpisode?modelRun?.goalTarget??initialTarget:initialTarget;
 const gas=[[9.11,.959,-6.597],[9.11,.959,-7.003]].map((c,i)=>createGasVolume(app,c,i));
+const fireAmbience=createFireAmbience(app);
 const anomaly=createStoveAnomaly(app);
 const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
 function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_appliance_tv'))return 'tv';if(n.name==='F_appliance_hob'||n.name.startsWith('STOVE_'))return 'stove';}return 'other';}
 function poseFor(kind){
- if(kind==='spectator')return orbit.pose();
+ if(kind==='spectator')return director.enabled?director.pose():orbit.pose();
  const kitchen=episode.kitchen;
  if(kind==='fixed')return episode.ood?.scene==='living-room-showcase'?{position:[5.2,2.25,-4.0],target:[5.0,.8,-2.1]}:
   episode instanceof OodEpisode?{position:[6.85,2.25,-2.8],target:[4.85,1,-3.85]}:
@@ -221,6 +247,7 @@ function setView(kind,pass='rgb'){
  displayPass=pass;const p=poseFor(kind),activeCamera=kind==='spectator'?spectatorCamera:camera;camera.enabled=kind!=='spectator';spectatorCamera.enabled=kind==='spectator';activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
  rig.robotRoot.enabled=(kind==='fixed'||kind==='spectator')&&pass==='rgb';
  extinguisher?.setVisible((kind==='fixed'||kind==='spectator')&&pass==='rgb');
+ fireAmbience.setVisible(kind==='spectator'&&pass==='rgb');
  for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:
   row.sofa&&episode.ood?.scene==='living-room-showcase'?(pass==='mask'?sofaMask:sofaThermal):
   pass==='mask'?masks[row.tag]:thermalMaterials[row.tag]??cold;
@@ -268,7 +295,11 @@ function updateGo2Gait(s){
 }
 function sync(){
  if(!loaded)return;const s=episode.state(),f=s.fields;
- volume.update(f.oodSource??f);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
+ const activeField=f.oodSource??f;
+ volume.update(activeField);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
+ fireAmbience.update({enabled:episode?.ood?.scene==='living-room-showcase',anchor:episode?.ood?.sourcePosition,flame:activeField.flame??0,smoke:activeField.smoke??0,simTime:s.simTime});
+ const nowSec=performance.now()/1000,dirDt=Math.min(.1,Math.max(.001,nowSec-directorLastNow));directorLastNow=nowSec;
+ if(director.enabled)director.update(dirDt,{simTime:s.simTime,robot:s.robot,heading:gaitState.yaw??s.heading,pendingType:s.pending?.type??null,done:s.done,fireAnchor:episode?.ood?.sourcePosition,isNav:navScene,flame:activeField.flame??0});
  screen.enabled=s.simTime<episode.config.occlusionUntil;
  const pixelsNode=room.findByName('F_appliance_tv_pixels');if(pixelsNode)pixelsNode.enabled=episode.kitchen||s.simTime<44/24;
  for(const [key,heat] of Object.entries({tv:f.heat,stove:f.stoveHeat,table:f.targetHeat?.table??f.targetHeat?.visual_target_1??0})){
@@ -282,6 +313,17 @@ function sync(){
   doseProgress:s.pending?.type==='suppress'?s.pending.used/s.pending.duration:0});
  if(!capturing)setView(view==='thermal'?'robot':view,view==='thermal'?'thermal':'rgb');else{volume.entity.enabled=displayPass==='rgb'&&volume.entity.enabled;anomaly.entity.enabled=displayPass==='rgb'&&anomaly.entity.enabled;gas.forEach(g=>{g.entity.enabled=displayPass==='rgb'&&g.entity.enabled;});}
  $('time').textContent=`t = ${s.simTime.toFixed(2)} s · tick ${s.tick}`;$('resource').textContent=`资源 ${s.resources.toFixed(1)}`;$('pose').textContent=`(${s.robot.map(v=>v.toFixed(2)).join(', ')}) m`;$('phase').textContent=s.done?s.outcome.conclusion:s.pending?.type??'等待观察';
+ if(showcaseMode){
+  const shotLabels={establishing:'CAM · 全景建立',ignition:'CAM · 起火特写',chase:'CAM · 跨房间跟拍','hero-suppress':'CAM · 45° 英雄机位',clearance:'CAM · 复核收尾'};
+  const phaseLabel=s.done?(s.outcome?.success?'✅ 火情受控 · 复核通过':'⚠️ 回合结束'):s.pending?.type==='suppress'?'💨 连续喷射压制火情':s.pending?.type==='moveTo'||s.pending?.type==='nav-checkpoint'?'🐕 跨房间奔赴火场':modelRequestInFlight?'🧠 MLLM 语义决策中':(activeField.flame>.1?'🔥 固定监控哨兵监测':'🛡️ 待机巡检');
+  if($('hud-phase'))$('hud-phase').textContent=phaseLabel;
+  if($('hud-shot'))$('hud-shot').textContent=director.enabled?(shotLabels[director.shot]??'CAM · 自动运镜'):'CAM · 自由环视';
+  if($('hud-time'))$('hud-time').textContent=`t = ${s.simTime.toFixed(2)} s`;
+  if($('hud-resource'))$('hud-resource').textContent=`资源 ${s.resources.toFixed(1)}`;
+  if($('hud-pip'))$('hud-pip').hidden=!navScene;
+  if($('hud-run'))$('hud-run').disabled=$('model-run').disabled;
+  if(s.done&&s.outcome?.success)setHudSubtitle('CONTROLLED',`火情已扑灭并通过公开热像间隔复核 · 总耗时 ${s.simTime.toFixed(2)} s · 误用资源 ${s.outcome.misappliedResource.toFixed(1)}`);
+ }
 }
 app.on('update',dt=>{
  if(!collecting&&comparison?.delaySeconds==null&&advancing&&!scenePaused&&!capturing&&episode&&!episode.done)episode.advance(dt*Number($('speed').value),{stopAtActionEnd:!modelRequestInFlight});
@@ -643,6 +685,7 @@ function reset(){
  if(volume)volume.entity.enabled=false;
  volume=navScene||$('scenario').value==='DEMO01'?showcaseVolume:standardVolume;
  extinguisher?.reset();extinguisher?.setEnabled(navScene||$('scenario').value==='DEMO01');
+ fireAmbience.reset();
  resetGaitState();
  if((navScene||$('scenario').value==='DEMO01'))$('show-candidates').checked=false;
  visualRgbReferences.clear();
@@ -1196,7 +1239,7 @@ $('suppress').onclick=()=>guarded(async()=>{await manualAct({type:'suppress',tar
 async function main(){
  $('scenario').innerHTML=[...DEVELOPMENT,...[...OOD_CASES,'NAV01'].map(getOodCase)].map(c=>`<option value="${c.id}">${c.label.startsWith(c.id)?c.label:c.id+' '+c.label}</option>`).join('');
  try{const provider=await fetch('/fire-demo-api/provider-info').then(r=>r.json());$('model-provider').value=provider.preset;}catch{}
- controls(true);if(navScene){$('scenario').value='NAV01';$('nav-panel').hidden=false;}else{candidateGeometry=await fetch('/fire-demo-data/candidate-geometry.json').then(r=>r.json());nav=new Navigation(await fetch('/fire-demo-data/navigation.json').then(r=>r.json()));}
+ controls(true);if(navScene){$('scenario').value='NAV01';$('nav-panel').hidden=false;}else{if(showcaseMode)$('scenario').value='DEMO01';candidateGeometry=await fetch('/fire-demo-data/candidate-geometry.json').then(r=>r.json());nav=new Navigation(await fetch('/fire-demo-data/navigation.json').then(r=>r.json()));}
  const depthBytes=await fetch('/fire-demo-data/visual-geometry.bin').then(r=>r.arrayBuffer()),depthMeta=await fetch('/fire-demo-data/visual-geometry.json').then(r=>r.json());
  const depthHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',depthBytes)),v=>v.toString(16).padStart(2,'0')).join('');if(depthHash!==depthMeta.sha256)throw Error('visual geometry checksum mismatch');depthGeometry=new VisualGeometry(depthBytes,depthMeta);
  room=await new Promise((resolve,reject)=>app.assets.loadFromUrl('/fire-demo-apartment/Qiju80_Flat_v04.glb','container',(e,a)=>e?reject(e):resolve(a.resource.instantiateRenderEntity())));app.root.addChild(room);
@@ -1205,7 +1248,7 @@ async function main(){
  if(!navScene)volume=await createVolume(app,'/fire-demo-data/volume',p=>{$('status').textContent=`载入三维烟火 ${Math.round(p*100)}%`;});
  standardVolume=volume;
  rig=new Go2MeshRig(app,app.root,new Go2VisualAssetCache(app),'official-mesh');while(rig.getStatus().phase==='loading')await frame();
- if(navScene)await ensureSceneAssets();
+ if(navScene||showcaseMode)await ensureSceneAssets();
  try{const r=await fetch(navScene?'/fire-demo-api/provider-info':'/fire-demo-api/model-info?navigation='+$('navigation-mode').value);serviceAvailable=r.ok&&Boolean((await r.json()).model);}catch{serviceAvailable=false;}
  try{const r=await fetch('/fire-demo-api/local-perception-info'),info=await r.json();localPerceptionAvailable=r.ok&&info.available;$('local-perception-status').textContent=localPerceptionAvailable?`本地感知可用 · ${info.model} · 权重 ${info.checkpoint} · 尚未推理`:'本地感知不可用 · 检查本机 Python 与模型权重';}catch{localPerceptionAvailable=false;$('local-perception-status').textContent='本地感知服务不可用';}
  try{const r=await fetch('/fire-demo-api/local-policy-info');localPolicyInfo=r.ok?await r.json():null;}catch{localPolicyInfo=null;}

@@ -70,12 +70,44 @@
     <div class="card-title"><strong>3D 实时场景</strong><span class="chip">自由展示视角 · 不进入模型</span></div>
     <div class="card-tools">
      <label class="inline-toggle"><input type="checkbox" id="show-candidates" checked><span>显示候选点与路径</span></label>
+     <button id="cinematic-toggle">电影运镜：关</button>
      <button id="orbit-reset">恢复视角</button>
      <button id="orbit-robot">跟随机器狗</button>
      <button id="pause-scene">暂停仿真</button>
     </div>
    </div>
-   <canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="3D 自由展示画面"></canvas>
+   <div class="spectator-stage">
+    <canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="3D 自由展示画面"></canvas>
+    <div id="showcase-hud" class="showcase-hud" hidden>
+     <div class="hud-top">
+      <div class="hud-status-group">
+       <span class="hud-pill hud-phase" id="hud-phase">就绪 · 等待启动</span>
+       <span class="hud-pill hud-shot" id="hud-shot">CAM · 全景建立</span>
+       <span class="hud-pill hud-mono" id="hud-time">t = 0.00 s</span>
+       <span class="hud-pill hud-mono" id="hud-resource">资源 18.0</span>
+      </div>
+      <div class="hud-controls">
+       <select id="hud-scene" aria-label="演示故事线">
+        <option value="NAV01">NAV01 · 无先验地图跨房间灭火</option>
+        <option value="DEMO01">DEMO01 · 客厅沙发起火直击</option>
+       </select>
+       <button class="hud-btn hud-btn-primary" id="hud-run">▶ 运行演示</button>
+       <button class="hud-btn" id="hud-cinematic">🎬 运镜：开</button>
+       <button class="hud-btn" id="hud-reset">重置</button>
+      </div>
+     </div>
+     <div class="hud-bottom">
+      <div class="hud-pip" id="hud-pip">
+       <div class="hud-pip-head"><span>在线探索地图</span><span class="hud-pip-sub">零先验建图</span></div>
+       <canvas id="hud-map" width="160" height="160"></canvas>
+      </div>
+      <div class="hud-subtitle" id="hud-subtitle">
+       <span class="hud-sub-tag" id="hud-sub-tag">FIRE-RUA</span>
+       <span class="hud-sub-text" id="hud-sub-text">点击右上角「运行演示」，观看机器狗在无先验地图下自主走出厨房、定位并扑灭客厅沙发火情</span>
+      </div>
+     </div>
+    </div>
+   </div>
    <p id="live-spectator-caption" class="camera-caption">左键旋转 · 右键/Shift 平移 · 滚轮缩放</p>
   </section>
 

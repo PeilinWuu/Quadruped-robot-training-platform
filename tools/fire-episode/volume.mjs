@@ -21,23 +21,34 @@ void main(){
  float depth=getLinearScreenDepth(gl_FragCoord.xy/uResolution);
  end=min(end,depth/max(-(matrix_view*vec4(rd,0.)).z,1e-5)-.001);
  if(end<=start)discard;
- float ds=(end-start)/96.,T=1.;vec3 L=vec3(0.);
+ float ds=(end-start)/96.,T=1.;vec3 L=vec3(0.),S=vec3(0.);
  for(int i=0;i<96;i++){
   vec3 p=view_position+rd*(start+(float(i)+.5)*ds),uv=(p-uLower)/(uUpper-uLower);
   vec4 s=mix(sampleField(uA,uv),sampleField(uB,uv),uMix);
   float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
   vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
-  L+=T*color*flame*uIntensity*ds;
+  if(uShowcase>.5){
+   float core=pow(clamp(flame*1.35,0.,1.),2.0);
+   vec3 fireCol=mix(color,vec3(1.,.94,.72),core*.55);
+   L+=T*fireCol*flame*uIntensity*1.32*ds;
+   float fireGlow=uFlame*exp(-max(0.,uv.y-.10)*3.8)*density;
+   vec3 soot=mix(vec3(.07,.08,.10),uSmokeColor,.35+.65*s.a);
+   S+=T*(soot*density+vec3(1.05,.38,.07)*fireGlow*.55)*ds;
+  }else{
+   L+=T*color*flame*uIntensity*ds;
+  }
   T*=exp(-(density+flame*mix(.4,100.,uShowcase))*ds);if(T<.005)break;
  }
  vec3 display=pow(vec3(1.)-exp(-L),vec3(1./2.2));
  if(uShowcase>.5){
-  // Hue-preserving exposure and premultiplied emission on bright upholstery.
-  // Channel-wise saturation plus additive blending erased orange flame detail.
+  // Hue-preserving exposure with warm fire-lit smoke scattering and self-shadowed soot.
   float peak=max(L.r,max(L.g,L.b));
-  display=L/max(peak,1e-5)*(1.-exp(-peak))*(1.-T);
+  display=L/max(peak,1e-5)*(1.-exp(-peak*1.25))*(1.-T);
+  vec3 smokeLit=S/(vec3(1.)+S*.45);
+  gl_FragColor=vec4(smokeLit+display,1.-T);
+ }else{
+  gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
  }
- gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
 }`;
 export async function createVolume(app,base,progress=()=>{}){
  const meta=await fetch(base+'/metadata.json').then(r=>r.json()),[w,h,d]=meta.dimensions;
