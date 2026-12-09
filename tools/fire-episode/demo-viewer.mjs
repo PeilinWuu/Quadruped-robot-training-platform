@@ -389,7 +389,8 @@ function sync(){
  }
  const gait=updateGo2Gait(s);
  rig.applyPose({sequence:s.tick,simulationTime:s.simTime,wallTime:0,...gait});
- extinguisher?.update({active:s.pending?.type==='suppress',robotPose:{robot:s.robot,heading:s.heading},
+ if(s.done)extinguisher?.reset();
+ else extinguisher?.update({active:s.pending?.type==='suppress',robotPose:{robot:s.robot,heading:s.heading},
   targetPosition:episode.geometry?.targets[s.pending?.target]?.position,simTime:s.simTime,
   doseProgress:s.pending?.type==='suppress'?s.pending.used/s.pending.duration:0});
  if(!capturing)setView(view==='thermal'?'robot':view,view==='thermal'?'thermal':'rgb');else{volume.entity.enabled=displayPass==='rgb'&&volume.entity.enabled;anomaly.entity.enabled=displayPass==='rgb'&&anomaly.entity.enabled;gas.forEach(g=>{g.entity.enabled=displayPass==='rgb'&&g.entity.enabled;});}
@@ -887,7 +888,8 @@ function beginModelRequest(input,indices){
     if(!r.ok)throw Error('本地策略 worker HTTP '+r.status+': '+await r.text());
     const raw=await r.json();
     const continuousSpray=modelRun?.commanderDirective==='delegate_suppress'&&shouldContinueImmediateSpray(goal);
-    const decode=goalConditioned?(index,input)=>gcDirectiveMasksAction(index,modelRun?.commanderDirective)||continuousSpray&&index===3?
+    const canKeepSpraying=continuousSpray&&Boolean(decodeGcAction(2,localInput,goal));
+    const decode=goalConditioned?(index,input)=>gcDirectiveMasksAction(index,modelRun?.commanderDirective)||canKeepSpraying&&(index===3||index===7)?
      null:decodeGcAction(index,input,goal):
      selectedPolicy==='GC_tv_slots'?(index,input)=>TV_SLOT_ACTIONS.includes(index)?maskAndDecodeAction(index,input):null:
      maskAndDecodeAction;
