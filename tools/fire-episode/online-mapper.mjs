@@ -24,9 +24,41 @@ export function simulateDepthScan({pose,fov=65,width=80,height=45,maxRange=4.5,d
 
 export function scanHit(scan,uv){
  const {width,height,depth,maxRange,pose}=scan;
- const x=Math.min(width-1,Math.floor(uv[0]*width)),y=Math.min(height-1,Math.floor(uv[1]*height));
+ const x=Math.min(width-1,Math.max(0,Math.floor(uv[0]*width))),y=Math.min(height-1,Math.max(0,Math.floor(uv[1]*height)));
  const range=depth[y*width+x],ray=cameraRay(scan,[(x+.5)/width,(y+.5)/height]);
- return {hit:range>0&&range<maxRange,position:ray.direction.map((d,i)=>pose.position[i]+range*d)};
+ return {hit:range>0&&range<maxRange,distance:range,position:ray.direction.map((d,i)=>pose.position[i]+range*d)};
+}
+
+// Local floor pixel snap: avoids wasting a full MLLM turn when a valid floor click grazes a jamb/baseboard.
+export function snapFloorPixel(scan,uv,{maxHeight=.08,radiusFrac=.045}={}){
+ const direct=scanHit(scan,uv);
+ if(direct.hit&&Math.abs(direct.position[1])<=maxHeight)return {...direct,snapped:false,uv:[...uv]};
+ const rx=Math.max(1,Math.ceil(scan.width*radiusFrac)),ry=Math.max(1,Math.ceil(scan.height*radiusFrac));
+ let best=null,bestD2=Infinity;
+ for(let dy=-ry;dy<=ry;dy++)for(let dx=-rx;dx<=rx;dx++){
+  if(dx===0&&dy===0)continue;
+  const u=uv[0]+dx/scan.width,v=uv[1]+dy/scan.height;
+  if(u<0||u>1||v<0||v>1)continue;
+  const d2=dx*dx+dy*dy;if(d2>=bestD2)continue;
+  const h=scanHit(scan,[u,v]);
+  if(h.hit&&Math.abs(h.position[1])<=maxHeight){bestD2=d2;best={...h,snapped:true,uv:[u,v]};}
+ }
+ return best??{...direct,snapped:false,uv:[...uv]};
+}
+
+// Fast-RUA style 3D measurement tool: offloads spatial distance, height, and thermal/RGB cues from the MLLM.
+export function inspectPixel({rgbPixels,thermalPixels,depthScan,uv,width,height}){
+ const h=scanHit(depthScan,uv);
+ const cx=Math.min(width-1,Math.max(0,Math.floor(uv[0]*width))),cy=Math.min(height-1,Math.max(0,Math.floor(uv[1]*height)));
+ const r=Math.max(6,Math.round(Math.min(width,height)*.03));
+ let localHotPixels=0,localWarmPixels=0;
+ for(let y=Math.max(0,cy-r);y<=Math.min(height-1,cy+r);y++)for(let x=Math.max(0,cx-r);x<=Math.min(width-1,cx+r);x++){
+  const i=(y*width+x)*4;
+  if(thermalPixels&&thermalPixels[i]>62)localHotPixels++;
+  if(rgbPixels&&rgbPixels[i]>140&&rgbPixels[i]>rgbPixels[i+1]*1.12&&rgbPixels[i+1]>rgbPixels[i+2]*1.15)localWarmPixels++;
+ }
+ return {hit:h.hit,distance:h.hit?Number(h.distance.toFixed(2)):null,position:h.hit?h.position.map(v=>Number(v.toFixed(2))):null,
+  isFloor:Boolean(h.hit&&Math.abs(h.position[1])<=.08),localHotPixels,localWarmPixels};
 }
 
 export function detectAndMapFire({rgbPixels,thermalPixels,depthScan,width,height}){
@@ -57,8 +89,13 @@ export class OnlineDepthMapper extends Navigation {
  constructor({origin=[0,0],size=512,cell=.04,robotRadius=.22}={}){
   super({lower:origin.map(v=>v-size*cell/2),width:size,height:size,cell,sourceSha256:'online-depth-v1',blocked:new Uint8Array(size*size).fill(1)});
   this.grid=new Int8Array(size*size).fill(UNKNOWN);this.robotRadius=robotRadius;this.fireAnchor=null;
-  this.observedVoxels=new Set();
+  this.observedVoxels=new Set();this.trail=[];this.survivors=[];
  }
+ recordTrail(pos){
+  const last=this.trail.at(-1);
+  if(!last||dist(last,pos)>=.15)this.trail.push([pos[0],pos[1]]);
+ }
+ markSurvivor(anchor,note=''){this.survivors.push({anchor:[...anchor],note:String(note||'').slice(0,120)});}
  voxel(p){return p.map(v=>Math.floor(v/.16)).join(',');}
  footprint(pos){
   const {cell}=this.data,r=Math.ceil(.25/cell);
@@ -83,7 +120,7 @@ export class OnlineDepthMapper extends Navigation {
    if(hit&&j>=0&&p[1]>=.06&&p[1]<=.65)obstacles.add(j);
   }
   for(const i of obstacles)this.grid[i]=OCCUPIED;
-  this.footprint([o[0],o[2]]);this.rebuild();
+  this.footprint([o[0],o[2]]);this.recordTrail([o[0],o[2]]);this.rebuild();
  }
  rebuild(){
   const {blocked,width,cell}=this.data,r=Math.ceil(this.robotRadius/cell);
@@ -129,7 +166,9 @@ export class OnlineDepthMapper extends Navigation {
    const ahead=dx*Math.cos(heading)-dz*Math.sin(heading),side=dx*Math.sin(heading)+dz*Math.cos(heading);
    const arrow=ahead>=-.13&&ahead<.27&&Math.abs(side)<(.27-ahead)*.46;
    const fire=fireAnchor&&Math.hypot(p[0]-fireAnchor[0],p[1]-fireAnchor[2])<.18;
-   data.set(arrow?[35,145,255,255]:fire?[255,65,42,255]:v===FREE?[217,222,225,255]:v===OCCUPIED?[8,10,12,255]:[62,66,72,255],i*4);
+   const survivor=this.survivors.some(s=>Math.hypot(p[0]-s.anchor[0],p[1]-s.anchor[2])<.18);
+   const visited=v===FREE&&this.trail.some(t=>Math.hypot(p[0]-t[0],p[1]-t[1])<.09);
+   data.set(arrow?[35,145,255,255]:fire?[255,65,42,255]:survivor?[34,211,153,255]:visited?[158,210,232,255]:v===FREE?[217,222,225,255]:v===OCCUPIED?[8,10,12,255]:[62,66,72,255],i*4);
   }
   return {width,height,data};
  }

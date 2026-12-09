@@ -1,6 +1,7 @@
 import {createNavEpisode,replayNav} from './nav-episode.mjs';
 import {simulateDepthScan,viewPose} from './online-mapper.mjs';
 import {exploreFromAlarm} from './nav-explorer.mjs';
+import {runRuaAgentLoop} from './rua-agent-loop.mjs';
 import {appendNavEvent} from './observer.mjs';
 import * as pc from 'playcanvas';
 // Application demo derived from V2. Frozen benchmark viewer remains unchanged.
@@ -84,18 +85,81 @@ async function packCompactNavPackets({alarm,views,tick}){
  });
  return [{sensorId:'fixed-rgb',tick:alarm.tick,image:alarmJpeg},{sensorId:'quad-views',tick,image:quadJpeg}];
 }
+async function packRuaPackets({alarm,views,tick,mode='quad'}){
+ const toJpeg=(w,h,draw)=>{const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));return c.toDataURL('image/jpeg',.78);};
+ const alarmImg=await loadDataImage(alarm.image);
+ const alarmJpeg=toJpeg(512,288,ctx=>ctx.drawImage(alarmImg,0,0,512,288));
+ let onboardPacket;
+ if(mode==='hd_front'){
+  const fImg=await loadDataImage(views.get('front').image);
+  onboardPacket={sensorId:'hd-front',tick,image:toJpeg(768,432,ctx=>ctx.drawImage(fImg,0,0,768,432))};
+ }else{
+  const imgs=await Promise.all(['front','right','back','left'].map(v=>loadDataImage(views.get(v).image)));
+  const quadJpeg=toJpeg(768,432,ctx=>{
+   const tw=384,th=216,labels=['front','right','back','left'],pos=[[0,0],[tw,0],[0,th],[tw,th]];
+   imgs.forEach((img,i)=>{
+    const [x,y]=pos[i];ctx.drawImage(img,x,y,tw,th);
+    ctx.fillStyle='rgba(8,12,20,.82)';ctx.fillRect(x+6,y+6,76,22);
+    ctx.fillStyle='#fde047';ctx.font='bold 14px sans-serif';ctx.fillText(labels[i],x+12,y+22);
+   });
+   ctx.strokeStyle='#ffffff';ctx.lineWidth=2;
+   ctx.beginPath();ctx.moveTo(tw,0);ctx.lineTo(tw,th*2);ctx.moveTo(0,th);ctx.lineTo(tw*2,th);ctx.stroke();
+  });
+  onboardPacket={sensorId:'quad-views',tick,image:quadJpeg};
+ }
+ const mapNode=$('nav-map');
+ const mapJpeg=toJpeg(192,192,ctx=>{ctx.imageSmoothingEnabled=false;ctx.drawImage(mapNode,0,0,192,192);});
+ return [{sensorId:'fixed-rgb',tick:alarm.tick,image:alarmJpeg},onboardPacket,{sensorId:'online-map',tick,image:mapJpeg}];
+}
 async function runNavExplorer(){
  const alarm=modelRun.triggerReason==='fixed-rgb-anomaly'?{sensorId:'fixed-rgb',tick:lastPackets[0].tick,image:lastPackets[0].image}:null;
- const legacyPack=new URLSearchParams(location.search).get('navPack')==='legacy';
+ const legacyEngine=new URLSearchParams(location.search).get('navEngine')==='legacy';
  const target='visual_target_1';
  const findWork=()=>episode.candidates().candidates.find(c=>c.target===target&&c.role==='work');
+ const notifyText=text=>{
+  appendNavEvent($('nav-events'),episode.time,text);
+  if(showcaseMode){
+   if(text.includes(' · ')){const i=text.lastIndexOf(' · ');setHudSubtitle('RUA 思考',`${text.slice(0,i)}  [${text.slice(i+3)}]`);}
+   else if(text.includes('写入在线地图')){setHudSubtitle('本地接管',text);}
+  }
+ };
+ if(!legacyEngine){
+  const result=await runRuaAgentLoop({
+   episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
+   packPackets:packRuaPackets,
+   canHandoff:()=>Boolean(findWork()),
+   stopped:()=>stopRequested,
+   notify:notifyText,
+   decide:async input=>{
+    const start=performance.now();const response=await fetch(modelApi('rua-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+    const answer=await response.json();episode.elapse((performance.now()-start)/1000);
+    if(!response.ok)throw Error(answer.error??'RUA service failed');return answer;
+   },
+   engageLocalSuppression:async()=>{
+    modelRun.goalTarget=target;modelRun.commanderDirective='delegate_suppress';
+    refreshCandidates();
+    const work=findWork();
+    if(!work)return {done:false,reason:'fire-mapped-need-closer-approach'};
+    const arrived=await supervisedAction({type:'moveTo',viewpoint:work.id},'online-map-work-pose');
+    if(!arrived.ok)return {done:false,reason:'work-pose-blocked'};
+    await observe();
+    const review=reviewDelegatedSuppression({latestFrame:publicFrames.at(-1),target,fixedEvidenceTarget:target,commanderCalls:2});
+    if(review.kind!=='proceed')return {done:false,reason:review.stopReason??review.reason};
+    return {done:true};
+   },
+  });
+  modelRun.navigation=result;modelRun.cloudCallCount=result.calls.length;
+  if(!result.handoff){modelRun.stopReason=result.reason;return false;}
+  return true;
+ }
+ const legacyPack=new URLSearchParams(location.search).get('navPack')==='legacy';
  const allCalls=[];let initialHistory=[],lastResult=null;
  while(allCalls.length<8&&!episode.done&&!stopRequested){
   const result=await exploreFromAlarm({episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
    packPackets:legacyPack?undefined:packCompactNavPackets,
    canHandoff:()=>Boolean(findWork()),
    maxCalls:8-allCalls.length,initialHistory,
-   stopped:()=>stopRequested,notify:text=>{appendNavEvent($('nav-events'),episode.time,text);if(showcaseMode){if(text.includes(' · ')){const i=text.lastIndexOf(' · ');setHudSubtitle('MLLM 思考',`${text.slice(0,i)}  [${text.slice(i+3)}]`);}else if(text.includes('写入在线地图')){setHudSubtitle('本地接管',text);}}},
+   stopped:()=>stopRequested,notify:notifyText,
    decide:async input=>{
     const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
     const answer=await response.json();episode.elapse((performance.now()-start)/1000);

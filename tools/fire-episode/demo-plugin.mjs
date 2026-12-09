@@ -14,6 +14,7 @@ import {replayThermal} from './episode-v3-thermal.mjs';
 import {LocalVisionWorker} from './local-perception.mjs';
 import {LocalPolicyWorker,ALL_POLICY_VARIANTS} from './local-policy.mjs';
 import {NavCommanderGateway} from './nav-commander-gateway.mjs';
+import {RuaAgentGateway} from './rua-agent-gateway.mjs';
 import {replayNav} from './nav-episode.mjs';
 import {COMMANDER_LIMIT,CommanderGateway} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OOD_CASES,OodEpisode} from './ood-suite.mjs';
@@ -26,7 +27,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
   'demo-model.json','local-perception.mjs','local-vision-worker.py','perception-adapter.mjs',
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
-sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt','nav-commander-compact-prompt.txt','cinematic-director.mjs');
+sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt','nav-commander-compact-prompt.txt','cinematic-director.mjs','rua-agent-gateway.mjs','rua-agent-loop.mjs','rua-agent-prompt.txt');
 sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
 let depthGeometryCache;
 function loadDepthGeometry(){
@@ -75,7 +76,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
   const localPolicy=providedLocalPolicy??new LocalPolicyWorker();
   const files=assets();
   const comparisonGateways=new Map();
-  const commanderGateways=new Map(),oodGateways=new Map(),oodGeometry=new Map();
+  const commanderGateways=new Map(),oodGateways=new Map(),oodGeometry=new Map(),ruaGateways=new Map();
   function geometryFor(caseId){
     if(!OOD_CASES.includes(caseId))return geometry;
     if(!oodGeometry.has(caseId)){
@@ -173,6 +174,11 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         if(!nav01||offline||comparison)throw Error('navigation commander unavailable');
         if(!navigationGateways.has(preset))navigationGateways.set(preset,new NavCommanderGateway({config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(root,'outputs/fire_demo_showcase/nav01/calls')}));
         return send(await navigationGateways.get(preset).decide(body));
+      }
+      if(pathname==='/fire-demo-api/rua-decide'){
+        if(!nav01||offline||comparison)throw Error('RUA agent unavailable');
+        if(!ruaGateways.has(preset))ruaGateways.set(preset,new RuaAgentGateway({config:{...activeConfig,maxCallsPerServerSession:180},traceDirectory:path.join(root,'outputs/fire_demo_showcase/nav01/calls')}));
+        return send(await ruaGateways.get(preset).decide(body));
       }
       if(pathname==='/fire-demo-api/commander-decide'){
         if(offline||comparison&&(!commanderRun||!comparison.real))throw Error('commander calls disabled');
