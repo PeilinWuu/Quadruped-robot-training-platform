@@ -94,4 +94,22 @@ test('compact two-JPEG quad montage protocol sends two images and concise prompt
  try{const res=await gateway.decide({episodeId:'compact-1',packets,history:[]});assert.equal(res.ok,true);assert.deepEqual(res.action,directive);}
  finally{fs.rmSync(traceDirectory,{recursive:true,force:true});}
 });
+test('mapped fire without reachable work pose retains MLLM guidance until work pose appears',async()=>{
+ const calls=[],actions=[];let workReady=false;
+ const episode={id:'recover',robot:[0,0],tick:120,integrate(){},proprioception(){return {robot:this.robot};},
+  nav:{detectAndMapFire:()=>({found:true,anchor:[0,.3,3.5],hotPixels:120,uv:[.5,.4]})},
+  mapTarget(anchor){this.registered=anchor;}};
+ const pose={position:[0,.5,0],target:[0,-.5,2]};
+ const result=await exploreFromAlarm({episode,alarm:{tick:120},stopped:()=>false,drawMap(){},notify(){},
+  canHandoff:()=>workReady,
+  acquire:async()=>({scan:{pose,fov:65,width:1,height:1,depth:[Math.hypot(.5,1)],maxRange:4.5}}),
+  decide:async input=>{
+   calls.push(structuredClone(input.history));
+   return {ok:true,action:{directive:'point_navigate',view:'front',point:[.5,.5],thought:'绕障靠近火源'}};
+  },act:async action=>{actions.push(action);workReady=true;return {reason:'arrived'};}});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].at(-1)?.receipt,'fire-mapped-need-closer-approach');
+ assert.equal(actions.length,1);
+ assert.ok(result.handoff);
+});
 

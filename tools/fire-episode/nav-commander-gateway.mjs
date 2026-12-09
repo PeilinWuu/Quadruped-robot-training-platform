@@ -32,7 +32,7 @@ export class NavCommanderGateway extends CandidateGateway{
   const history=raw.history;
   if(raw.packets.length!==names.length||!Array.isArray(history)||history.length>NAV_BUDGET)throw Error('invalid navigation history');
   return {packets,compact,steps:history.length,history:history.slice(-4).map(r=>{
-   if(!['arrived','turned','blocked','depth-out-of-range','not-floor','no-progress','invalid-point-format'].includes(r.receipt))throw Error('invalid navigation receipt');
+   if(!['arrived','turned','blocked','depth-out-of-range','not-floor','no-progress','invalid-point-format','fire-mapped-need-closer-approach','work-pose-blocked'].includes(r.receipt))throw Error('invalid navigation receipt');
    return {receipt:r.receipt,view:VIEWS.includes(r.view)?r.view:null,point:Array.isArray(r.point)&&r.point.length===2&&r.point.every(Number.isFinite)?r.point:null};
   })};
  }

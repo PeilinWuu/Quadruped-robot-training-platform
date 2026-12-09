@@ -78,26 +78,39 @@ async function packCompactNavPackets({alarm,views,tick}){
 async function runNavExplorer(){
  const alarm=modelRun.triggerReason==='fixed-rgb-anomaly'?{sensorId:'fixed-rgb',tick:lastPackets[0].tick,image:lastPackets[0].image}:null;
  const legacyPack=new URLSearchParams(location.search).get('navPack')==='legacy';
- const result=await exploreFromAlarm({episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
-  packPackets:legacyPack?undefined:packCompactNavPackets,
-  stopped:()=>stopRequested,notify:text=>appendNavEvent($('nav-events'),episode.time,text),
-  decide:async input=>{
-   const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
-   const answer=await response.json();episode.elapse((performance.now()-start)/1000);
-   if(!response.ok)throw Error(answer.error??'navigation service failed');return answer;
-  }});
- modelRun.navigation=result;modelRun.cloudCallCount=result.calls.length;
- if(!result.handoff){modelRun.stopReason=result.reason;return false;}
- const target='visual_target_1';modelRun.goalTarget=target;modelRun.commanderDirective='delegate_suppress';
- refreshCandidates();
- const work=episode.candidates().candidates.find(c=>c.target===target&&c.role==='work');
- if(!work){modelRun.stopReason='no-online-work-candidate';return false;}
- const arrived=await supervisedAction({type:'moveTo',viewpoint:work.id},'online-map-work-pose');
- if(!arrived.ok){modelRun.stopReason=arrived.reason;return false;}
- await observe();
- const review=reviewDelegatedSuppression({latestFrame:publicFrames.at(-1),target,fixedEvidenceTarget:target,commanderCalls:2});
- if(review.kind!=='proceed'){modelRun.stopReason=review.stopReason??review.reason;return false;}
- return true;
+ const target='visual_target_1';
+ const findWork=()=>episode.candidates().candidates.find(c=>c.target===target&&c.role==='work');
+ const allCalls=[];let initialHistory=[],lastResult=null;
+ while(allCalls.length<8&&!episode.done&&!stopRequested){
+  const result=await exploreFromAlarm({episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
+   packPackets:legacyPack?undefined:packCompactNavPackets,
+   canHandoff:()=>Boolean(findWork()),
+   maxCalls:8-allCalls.length,initialHistory,
+   stopped:()=>stopRequested,notify:text=>appendNavEvent($('nav-events'),episode.time,text),
+   decide:async input=>{
+    const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+    const answer=await response.json();episode.elapse((performance.now()-start)/1000);
+    if(!response.ok)throw Error(answer.error??'navigation service failed');return answer;
+   }});
+  allCalls.push(...result.calls);lastResult={...result,calls:allCalls};
+  modelRun.navigation=lastResult;modelRun.cloudCallCount=allCalls.length;
+  if(!result.handoff){modelRun.stopReason=result.reason;return false;}
+  modelRun.goalTarget=target;modelRun.commanderDirective='delegate_suppress';
+  refreshCandidates();
+  const work=findWork();
+  if(!work){initialHistory=[{receipt:'fire-mapped-need-closer-approach'}];continue;}
+  const arrived=await supervisedAction({type:'moveTo',viewpoint:work.id},'online-map-work-pose');
+  if(!arrived.ok){
+   appendNavEvent($('nav-events'),episode.time,'work-pose-blocked');
+   initialHistory=[{receipt:'work-pose-blocked'}];continue;
+  }
+  await observe();
+  const review=reviewDelegatedSuppression({latestFrame:publicFrames.at(-1),target,fixedEvidenceTarget:target,commanderCalls:2});
+  if(review.kind!=='proceed'){modelRun.stopReason=review.stopReason??review.reason;return false;}
+  return true;
+ }
+ modelRun.stopReason=lastResult?.reason??'navigation-budget';
+ return false;
 }
 const visualRgbReferences=new Map();
 const orbit=new DemoOrbit();let scenePaused=false,scriptActive=false,scriptStop=false,serviceAvailable=false,exportUrl=null;

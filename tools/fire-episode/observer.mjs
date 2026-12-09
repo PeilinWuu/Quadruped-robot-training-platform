@@ -180,6 +180,8 @@ const NAV_RECEIPT_ZH={
  'not-floor':'所选像素不是可行地面，触发重规划',
  'unreachable-checkpoint':'所选位置在当前在线地图暂不可达，触发重规划',
  'invalid-point-format':'坐标格式无效，触发重规划',
+ 'fire-mapped-need-closer-approach':'火源已入图但附近尚无作业点，由 MLLM 引导继续靠近',
+ 'work-pose-blocked':'前往作业点受阻，交回 MLLM 重新选路',
 };
 export function appendNavEvent(list,time,text){
  const entry=document.createElement('li');

@@ -2,8 +2,9 @@ import {scanHit,VIEWS} from './online-mapper.mjs';
 
 // Renderer supplies synchronized public images and ranges. The explorer has no
 // access to the collision mesh, the authored source location, or room labels.
-export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,drawMap,stopped,packPackets}){
- const history=[],calls=[];
+export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,drawMap,stopped,packPackets,canHandoff=()=>true,maxCalls=8,initialHistory=[]}){
+ const history=[...initialHistory],calls=[];
+ let mappedFire=null;
  if(!alarm)return {reason:'no-fixed-rgb-alarm',calls};
  while(!episode.done&&!stopped()){
   const views=new Map();
@@ -13,12 +14,20 @@ export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,
    const fire=episode.nav.detectAndMapFire({rgbPixels:frame.rgb,thermalPixels:frame.thermal,depthScan:frame.scan,width:frame.width,height:frame.height});
    views.set(view,frame);
    if(fire.found){
-    episode.mapTarget(fire.anchor);drawMap();notify('机载 RGB、热像与深度已将火源写入在线地图，移交本地执行器。');
-    return {calls,handoff:{...fire,view,tick:episode.tick,pose:episode.proprioception().robot}};
+    episode.mapTarget(fire.anchor);
+    mappedFire={...fire,view,tick:episode.tick,pose:episode.proprioception().robot};
+   }
+   if(mappedFire&&canHandoff()){
+    drawMap();notify('机载 RGB、热像与深度已将火源写入在线地图，移交本地执行器。');
+    return {calls,handoff:mappedFire};
    }
   }
   drawMap();
-  if(calls.length>=8)return {reason:'navigation-budget',calls};
+  if(mappedFire){
+   if(history.at(-1)?.receipt!=='fire-mapped-need-closer-approach')history.push({receipt:'fire-mapped-need-closer-approach',view:mappedFire.view,point:mappedFire.uv});
+   notify('机载已标出火源，但附近尚无可达作业点，由 MLLM 继续引导绕障靠近。');
+  }
+  if(calls.length>=maxCalls)return {reason:'navigation-budget',calls};
   const captureTick=episode.tick;
   const packets=packPackets?await packPackets({alarm,views,tick:captureTick}):[alarm,...VIEWS.map(view=>({sensorId:view,tick:captureTick,image:views.get(view).image}))];
   const reply=await decide({episodeId:episode.id,history,packets});
