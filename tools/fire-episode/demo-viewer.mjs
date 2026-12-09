@@ -248,6 +248,7 @@ function setView(kind,pass='rgb'){
  rig.robotRoot.enabled=(kind==='fixed'||kind==='spectator')&&pass==='rgb';
  extinguisher?.setVisible((kind==='fixed'||kind==='spectator')&&pass==='rgb');
  fireAmbience.setVisible(kind==='spectator'&&pass==='rgb');
+ volume?.setSpectatorPass?.(kind==='spectator'&&pass==='rgb');
  for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:
   row.sofa&&episode.ood?.scene==='living-room-showcase'?(pass==='mask'?sofaMask:sofaThermal):
   pass==='mask'?masks[row.tag]:thermalMaterials[row.tag]??cold;
@@ -265,19 +266,21 @@ function updateGo2Gait(s){
   gaitState={x,z,yaw:targetYaw,phase:0,blend:0,simTime:s.simTime,wallTime:now};
  }
  const simDt=Math.max(0,Math.min(.1,s.simTime-gaitState.simTime));
- const wallDt=Math.max(0,Math.min(.05,now-gaitState.wallTime));
- const animDt=scenePaused?0:Math.max(simDt,wallDt);
+ const wallDt=scenePaused?0:Math.max(0,Math.min(.033,now-gaitState.wallTime));
+ const animDt=wallDt;
  const dist=Math.hypot(x-gaitState.x,z-gaitState.z);
  const dyaw=Math.atan2(Math.sin(targetYaw-gaitState.yaw),Math.cos(targetYaw-gaitState.yaw));
- const maxYawStep=animDt*2.8;
- const yawStep=Math.abs(dyaw)<=maxYawStep?dyaw:Math.sign(dyaw)*maxYawStep;
+ const smoothStep=dyaw*Math.min(1,animDt*6.5);
+ const maxYawStep=animDt*2.1;
+ const yawStep=Math.abs(smoothStep)<=maxYawStep?smoothStep:Math.sign(smoothStep)*maxYawStep;
  gaitState.yaw=Math.atan2(Math.sin(gaitState.yaw+yawStep),Math.cos(gaitState.yaw+yawStep));
- const turning=Math.abs(dyaw)>.03,moving=s.pending?.type==='moveTo'||dist>1e-4||turning;
- gaitState.blend+=((moving?1:0)-gaitState.blend)*Math.min(1,animDt*10);
+ const walkingTask=['moveTo','nav-checkpoint','nav-turn'].includes(s.pending?.type);
+ const turning=Math.abs(dyaw)>.05,moving=walkingTask||dist>5e-4||turning;
+ gaitState.blend+=((moving?1:0)-gaitState.blend)*Math.min(1,animDt*8);
  if(moving&&animDt>0){
-  const speed=simDt>1e-4?dist/simDt:0;
-  const freq=Math.max(1.9,speed*3.2+Math.abs(yawStep)/animDt*.55);
-  gaitState.phase=(gaitState.phase+animDt*Math.min(3.4,freq)*Math.PI*2)%(Math.PI*2);
+  const speed=simDt>1e-4?Math.min(1.2,dist/simDt):0;
+  const freq=Math.max(1.75,speed*2.8+Math.abs(yawStep)/animDt*.45);
+  gaitState.phase=(gaitState.phase+animDt*Math.min(3.0,freq)*Math.PI*2)%(Math.PI*2);
  }else if(gaitState.blend<.02){gaitState.phase=0;}
  gaitState.x=x;gaitState.z=z;gaitState.simTime=s.simTime;gaitState.wallTime=now;
  const b=gaitState.blend,phase=gaitState.phase,turnSign=Math.max(-1,Math.min(1,dyaw*2.5));
@@ -338,7 +341,7 @@ app.on('frameend',()=>{
  const available=view==='spectator'||episode.sensorAvailable(view==='thermal'?'robot-thermal':view==='fixed'?'fixed-rgb':'robot-rgb'),context=liveContexts[view];
  if(available){context.drawImage(canvas,0,0);if(view==='spectator'&&candidateRoot.enabled)drawCandidateLabels(context);}else{context.fillStyle='#080d15';context.fillRect(0,0,960,540);context.fillStyle='#b5c5d6';context.font='24px sans-serif';context.fillText('传感器缺帧 · 无当前图像',300,270);}
  $('live-'+view+'-caption').textContent=`${available?'实时预览':'传感器缺帧'} · t=${episode.time.toFixed(2)} s · tick ${episode.tick}${view==='thermal'?' · 相对表面热状态':''}`;
- view=liveViews[++liveIndex%liveViews.length];
+ view=showcaseMode?'spectator':liveViews[++liveIndex%liveViews.length];
 });
 const frame=()=>new Promise(resolve=>app.once('frameend',resolve));
 async function settle(){await frame();await frame();}

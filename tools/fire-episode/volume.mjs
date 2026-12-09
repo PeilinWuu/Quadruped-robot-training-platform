@@ -5,7 +5,7 @@ const fragment=`precision highp float;
 #include "screenDepthPS"
 varying vec3 vWorld;uniform vec3 view_position;uniform vec3 uLower;uniform vec3 uUpper;uniform vec3 uGrid;uniform vec3 uScales;
 uniform sampler2D uA;uniform sampler2D uB;uniform sampler2D uRamp;uniform vec2 uResolution;uniform vec2 uColorRange;
-uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;uniform vec3 uSmokeColor;uniform float uShowcase;
+uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;uniform vec3 uSmokeColor;uniform float uShowcase;uniform float uSpectator;
 vec4 sampleField(sampler2D tex,vec3 uv){
  vec3 p=clamp(uv*uGrid-.5,vec3(0.),uGrid-1.),b=floor(p),f=fract(p);vec4 value=vec4(0.);
  for(int z=0;z<2;z++)for(int y=0;y<2;y++)for(int x=0;x<2;x++){
@@ -27,7 +27,7 @@ void main(){
   vec4 s=mix(sampleField(uA,uv),sampleField(uB,uv),uMix);
   float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
   vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
-  if(uShowcase>.5){
+  if(uShowcase>.5&&uSpectator>.5){
    float core=pow(clamp(flame*1.35,0.,1.),2.0);
    vec3 fireCol=mix(color,vec3(1.,.94,.72),core*.55);
    L+=T*fireCol*flame*uIntensity*1.32*ds;
@@ -40,12 +40,16 @@ void main(){
   T*=exp(-(density+flame*mix(.4,100.,uShowcase))*ds);if(T<.005)break;
  }
  vec3 display=pow(vec3(1.)-exp(-L),vec3(1./2.2));
- if(uShowcase>.5){
+ if(uShowcase>.5&&uSpectator>.5){
   // Hue-preserving exposure with warm fire-lit smoke scattering and self-shadowed soot.
   float peak=max(L.r,max(L.g,L.b));
   display=L/max(peak,1e-5)*(1.-exp(-peak*1.25))*(1.-T);
   vec3 smokeLit=S/(vec3(1.)+S*.45);
   gl_FragColor=vec4(smokeLit+display,1.-T);
+ }else if(uShowcase>.5){
+  float peak=max(L.r,max(L.g,L.b));
+  display=L/max(peak,1e-5)*(1.-exp(-peak))*(1.-T);
+  gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
  }else{
   gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
  }
@@ -66,6 +70,7 @@ export async function createVolume(app,base,progress=()=>{}){
  const mat=new pc.ShaderMaterial({uniqueName:'episode-tv-volume',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:vertex,fragmentGLSL:fragment});
  mat.blendType=pc.BLEND_PREMULTIPLIED;mat.cull=pc.CULLFACE_FRONT;mat.depthTest=false;mat.depthWrite=false;
  mat.setParameter('uShowcase',meta.renderProfile==='showcase-fire-v1'?1:0);
+ mat.setParameter('uSpectator',0);
  // Showcase uses the native reference look with explicit display exposure to
  // preserve coloured flame detail. Frozen benchmark mapping stays unchanged.
  const exposure=meta.renderProfile==='showcase-fire-v1'?(meta.pyroLook.displayExposure??1):1;
@@ -73,7 +78,7 @@ export async function createVolume(app,base,progress=()=>{}){
  const entity=new pc.Entity('TV cached Pyro');entity.addComponent('render',{type:'box',material:mat});entity.enabled=false;
  entity.setPosition(...meta.worldLower.map((v,i)=>(v+meta.worldUpper[i])/2));entity.setLocalScale(...meta.worldLower.map((v,i)=>meta.worldUpper[i]-v));app.root.addChild(entity);
  const indices=[-1,-1];
- return {entity,meta,place(offset=[0,0,0],scale=[1,1,1],anchor=[0,0,0]){
+ return {entity,meta,setSpectatorPass(on){mat.setParameter('uSpectator',on?1:0);},place(offset=[0,0,0],scale=[1,1,1],anchor=[0,0,0]){
    const transform=bound=>bound.map((v,i)=>anchor[i]+(v-anchor[i])*scale[i]+offset[i]);
    const lower=transform(meta.worldLower),upper=transform(meta.worldUpper);
    mat.setParameter('uLower',lower);mat.setParameter('uUpper',upper);
