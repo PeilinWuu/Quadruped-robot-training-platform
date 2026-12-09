@@ -1,16 +1,44 @@
 import {inspectPixel,scanHit,snapFloorPixel,VIEWS} from './online-mapper.mjs';
 
+function summarizeViewClearance(views){
+ const out={};
+ for(const view of VIEWS){
+  const f=views.get(view);
+  if(!f?.scan)continue;
+  const {width,height,depth,maxRange}=f.scan;
+  const depths=[];
+  let bestFloor=null,bestFloorDist=0;
+  const y0=Math.floor(height*.45),y1=Math.min(height-1,Math.floor(height*.82));
+  for(let y=y0;y<=y1;y+=2){
+   for(let x=Math.floor(width*.12);x<=Math.floor(width*.88);x+=3){
+    const d=depth[y*width+x];
+    depths.push(d);
+    if(d>bestFloorDist&&d<maxRange){
+     const uv=[(x+.5)/width,(y+.5)/height];
+     const h=scanHit(f.scan,uv);
+     if(h.hit&&Math.abs(h.position[1])<=.08){bestFloorDist=d;bestFloor=[+uv[0].toFixed(2),+uv[1].toFixed(2)];}
+    }
+   }
+  }
+  depths.sort((a,b)=>a-b);
+  const p90=depths.length?depths[Math.min(depths.length-1,Math.floor(depths.length*.9))]:0;
+  out[view]={openDepthM:+p90.toFixed(1),deepestFloor:bestFloor,floorDistM:+bestFloorDist.toFixed(1)};
+ }
+ return out;
+}
+
 // Flexible multi-turn RUA agent loop (OpenRUA / Fast-RUA / SuperNav-1.5 style):
 // - No rigid 8-call cutoff (bounded by episode duration & safety cap)
 // - True multi-turn conversation memory + live online map with visited breadcrumb trail
 // - Floor pixel snapping prevents wasting turns on 2cm jamb grazes
+// - Public depth clearance + odometry revisit warning prevent corridor ping-pong
 // - Fast-path local handoff when fire is mapped & work pose is ready; seamless return to MLLM on obstacle
 export async function runRuaAgentLoop({
  episode,alarm,acquire,decide,act,notify,drawMap,stopped,
  packPackets,canHandoff=()=>true,engageLocalSuppression,maxTurns=24,
 }){
- const turns=[],calls=[];
- let mappedFire=null,viewMode='quad';
+ const turns=[],calls=[],visitedPoses=[[...episode.robot]];
+ let mappedFire=null,viewMode='quad',revisitWarning=null;
  if(!alarm)return {reason:'no-fixed-rgb-alarm',calls};
 
  while(!episode.done&&!stopped()){
@@ -50,6 +78,7 @@ export async function runRuaAgentLoop({
   const packets=await packPackets({alarm,views,tick:captureTick,mode:viewMode});
   viewMode='quad';
 
+  const viewClearance=summarizeViewClearance(views);
   const reply=await decide({
    episodeId:episode.id,
    packets,
@@ -57,11 +86,16 @@ export async function runRuaAgentLoop({
    state:{
     simTime:episode.time,
     step:calls.length,
+    pose:[+episode.robot[0].toFixed(2),+episode.robot[1].toFixed(2)],
+    headingDeg:Math.round(((episode.heading*180/Math.PI)%360+360)%360),
     fireMapped:Boolean(mappedFire),
     workPoseReady:Boolean(mappedFire&&canHandoff()),
     survivorCount:episode.nav.survivors?.length??0,
+    viewClearance,
+    ...(revisitWarning?{revisitWarning}:{}),
    },
   });
+  revisitWarning=null;
   const record={captureTick,latencyMs:reply.latencyMs,callId:reply.callId,usage:reply.usage,action:reply.action,from:[...episode.robot]};
   calls.push(record);
   if(!reply.ok||!reply.action){
@@ -128,8 +162,15 @@ export async function runRuaAgentLoop({
    }else{
     const res=await act({type:'nav-checkpoint',to:[hit.position[0],hit.position[2]]});
     record.receipt=res.reason;
-    const moved=Math.hypot(episode.robot[0]-record.from[0],episode.robot[1]-record.from[1]).toFixed(2);
-    feedback=`导航执行结果：${res.reason}（移动 ${moved}m${hit.snapped?'，已自动微吸附到最近地板':''}），当前位姿 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}]。`;
+    const moved=Math.hypot(episode.robot[0]-record.from[0],episode.robot[1]-record.from[1]);
+    const prevIdx=visitedPoses.slice(0,-1).findIndex(p=>Math.hypot(p[0]-episode.robot[0],p[1]-episode.robot[1])<.6);
+    if(moved>=.35)visitedPoses.push([...episode.robot]);
+    let loopNote='';
+    if(prevIdx>=0&&moved>=.35){
+     revisitWarning=`当前位置 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}] 与早期已访位置重合（正在折返），请改选尚未走过的开阔通道！`;
+     loopNote=` 注意：${revisitWarning}`;
+    }
+    feedback=`导航执行结果：${res.reason}（移动 ${moved.toFixed(2)}m${hit.snapped?'，已自动微吸附到最近地板':''}），当前位姿 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}]。${loopNote}`;
    }
   }
   record.to=[...episode.robot];

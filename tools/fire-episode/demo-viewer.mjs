@@ -108,7 +108,21 @@ async function packRuaPackets({alarm,views,tick,mode='quad'}){
   onboardPacket={sensorId:'quad-views',tick,image:quadJpeg};
  }
  const mapNode=$('nav-map');
- const mapJpeg=toJpeg(192,192,ctx=>{ctx.imageSmoothingEnabled=false;ctx.drawImage(mapNode,0,0,192,192);});
+ const mapJpeg=toJpeg(192,192,ctx=>{
+  ctx.imageSmoothingEnabled=false;
+  ctx.fillStyle='#3e4248';ctx.fillRect(0,0,192,192);
+  const d=episode?.nav?.data;
+  if(d&&episode?.robot){
+   const cx=(episode.robot[0]-d.lower[0])/d.cell,cz=(episode.robot[1]-d.lower[1])/d.cell;
+   const half=Math.round(4.2/d.cell);
+   const sx=Math.max(0,Math.min(mapNode.width-half*2,Math.round(cx-half)));
+   const sy=Math.max(0,Math.min(mapNode.height-half*2,Math.round(cz-half)));
+   const sw=Math.min(half*2,mapNode.width-sx),sh=Math.min(half*2,mapNode.height-sy);
+   ctx.drawImage(mapNode,sx,sy,sw,sh,0,0,192,192);
+  }else{
+   ctx.drawImage(mapNode,0,0,192,192);
+  }
+ });
  return [{sensorId:'fixed-rgb',tick:alarm.tick,image:alarmJpeg},onboardPacket,{sensorId:'online-map',tick,image:mapJpeg}];
 }
 async function runNavExplorer(){
