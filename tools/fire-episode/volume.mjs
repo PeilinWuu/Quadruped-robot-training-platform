@@ -27,10 +27,23 @@ void main(){
   vec4 s=mix(sampleField(uA,uv),sampleField(uB,uv),uMix);
   float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
   vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
+  if(uModern>.5&&uSpectator>.5){
+   // The cache stores simulation density. Convert it to visible soot extinction per metre.
+   density*=8.;
+   float fuel=clamp(s.b/.32,0.,1.);
+   flame*=smoothstep(.012,.085,s.g);
+   float core=smoothstep(.14,.56,s.g)*fuel;
+   vec3 tongue=mix(vec3(.84,.023,.003),color,smoothstep(.05,.38,s.g));
+   tongue=mix(tongue,vec3(1.,.81,.54),core*core);
+   L+=T*tongue*flame*uIntensity*.24*ds;
+   float scatter=flame*smoothstep(.015,.25,s.b);
+   S+=T*density*(vec3(.032,.035,.041)+scatter*vec3(.68,.14,.018))*ds;
+   T*=exp(-(density+3.2*flame)*ds);if(T<.005)break;
+   continue;
+  }
   if(uShowcase>.5&&uSpectator>.5){
-   if(uModern>.5){float footprint=clamp(length(fwidth(uv)*uGrid),0.,1.);flame=mix(flame,smoothstep(0.,1.,flame),.05*footprint);}
    float core=pow(clamp(flame*1.35,0.,1.),2.0);
-   vec3 fireCol=uModern>.5?color:mix(color,vec3(1.,.94,.72),core*.55);
+   vec3 fireCol=mix(color,vec3(1.,.94,.72),core*.55);
    L+=T*fireCol*flame*uIntensity*1.32*ds;
    float fireGlow=uFlame*exp(-max(0.,uv.y-.10)*3.8)*density;
    vec3 soot=mix(vec3(.07,.08,.10),uSmokeColor,.35+.65*s.a);
@@ -41,7 +54,10 @@ void main(){
   T*=exp(-(density+flame*mix(.4,100.,uShowcase))*ds);if(T<.005)break;
  }
  vec3 display=pow(vec3(1.)-exp(-L),vec3(1./2.2));
- if(uShowcase>.5&&uSpectator>.5){
+ if(uModern>.5&&uSpectator>.5){
+  // Linear HDR radiance. CameraFrame applies ACES once after composition.
+  gl_FragColor=vec4(S+L,1.-T);
+ }else if(uShowcase>.5&&uSpectator>.5){
   // Hue-preserving exposure with warm fire-lit smoke scattering and self-shadowed soot.
   float peak=max(L.r,max(L.g,L.b));
   display=L/max(peak,1e-5)*(1.-exp(-peak*1.25))*(1.-T);

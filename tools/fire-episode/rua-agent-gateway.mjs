@@ -68,7 +68,7 @@ export function parseRuaToolCall(body){
 }
 
 export class RuaAgentGateway extends CandidateGateway{
- constructor(options){super({...options,prompt});this.counts=new Map();}
+ constructor(options){super({...options,prompt});this.counts=new Map();this.allowRecovery=options.allowRecovery===true;}
  promptFor(){return prompt;}
  cleanInput(raw){
   if(!Array.isArray(raw.packets)||raw.packets.length<2||raw.packets.length>3)throw Error('invalid RUA image packets');
@@ -82,7 +82,7 @@ export class RuaAgentGateway extends CandidateGateway{
    feedback:typeof t?.feedback==='string'?t.feedback.slice(0,500):'',
   })).filter(t=>t.assistant&&t.feedback):[];
   const state=publicState(raw.state);
-  return {packets,turns,state};
+  return {packets,turns,state,...(this.allowRecovery&&raw.recoverySample===true?{recoverySample:true}:{})};
  }
  buildRequest(input){
   const messages=[{role:'system',content:prompt}];
@@ -100,7 +100,7 @@ export class RuaAgentGateway extends CandidateGateway{
   });
   const body={
    model:this.config.model,
-   temperature:this.config.temperature??0,
+   temperature:this.allowRecovery&&input.recoverySample===true?.3:(this.config.temperature??0),
    max_tokens:Math.min(this.config.maxTokens??256,160),
    response_format:{type:'json_object'},
    messages,

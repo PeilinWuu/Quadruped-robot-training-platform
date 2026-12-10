@@ -128,6 +128,28 @@ test('repeated inspect pixel returns explicit feedback and stops repeated no-pro
  assert.match(lastFeedback,/已经测量|已测量/);assert.match(lastFeedback,/leadsToVisited=false/);
 });
 
+test('NAV02 repeated not-floor bans the view and raises request temperature for just one recovery turn',async()=>{
+ const mapper=new OnlineDepthMapper({size:40});
+ const pose={position:[0,.5,0],target:[0,.5,1]};
+ const scan={pose,fov:65,width:12,height:8,maxRange:4.5,depth:new Float32Array(96).fill(.15)};
+ const packets=['fixed-rgb','quad-views'].map(sensorId=>({sensorId,tick:1,image:'data:image/jpeg;base64,YQ=='}));
+ const gateway=new RuaAgentGateway({allowRecovery:true,config:{baseUrl:'https://example.com/v1',model:'test',temperature:0}});
+ const episode={id:'floor',robot:[0,0],heading:0,time:1,tick:20,nav:mapper,integrate(){}};
+ const temps=[],feedback=[];
+ const result=await runRuaAgentLoop({recoverFloorFailures:true,episode,alarm:{},stopped:()=>false,notify(){},drawMap(){},
+  acquire:async()=>({scan,rgb:new Uint8Array(384),thermal:new Uint8Array(384),width:12,height:8}),
+  packPackets:async()=>packets,decide:async input=>{
+   temps.push(gateway.buildRequest(gateway.cleanInput(input)).temperature);feedback.push(input.turns.at(-1)?.feedback);
+   const n=temps.length;
+   if(n===6)return {ok:true,action:{tool:'turn_in_place',args:{yawDeltaDeg:90}}};
+   if(n===7)return {ok:true,action:{tool:'finish_mission',args:{conclusion:'unresolved'}}};
+   return {ok:true,action:{tool:'navigate_to_pixel',args:{view:'front',point:[.5,.5]}}};
+  },act:async action=>{assert.equal(action.type,'nav-turn');return {reason:'turned'};}});
+ assert.deepEqual(temps,[0,0,0,0,0,.3,0]);
+ assert.match(feedback[2],/禁用视图 front/);assert.match(feedback[2],/原地转向/);
+ assert.deepEqual(result.calls.slice(0,5).map(c=>c.receipt),['not-floor','not-floor',...Array(3).fill('banned-floor-view')]);
+});
+
 test('runRuaAgentLoop supports multi-turn inspect, mark_survivor, navigate, and local handoff recovery',async()=>{
  const mapper=new OnlineDepthMapper({size:120});
  let step=0,workReady=false;

@@ -44,9 +44,11 @@ export function summarizeViewClearance(views,nav){
 // - Fast-path local handoff when fire is mapped & work pose is ready; seamless return to MLLM on obstacle
 export async function runRuaAgentLoop({
  episode,alarm,acquire,decide,act,notify,drawMap,stopped,
- packPackets,canHandoff=()=>true,engageLocalSuppression,maxTurns=24,
+ packPackets,canHandoff=()=>true,engageLocalSuppression,maxTurns=24,recoverFloorFailures=false,
 }){
  const turns=[],calls=[];
+ const bannedViews=new Set();
+ let previousFailure=null,repeatedAction=null,repetitions=0,recoveryPending=false;
  let mappedFire=null,viewMode='quad',revisitWarning=null,repeatBlocks=0;
  const inspected=new Set();
  if(!alarm)return {reason:'no-fixed-rgb-alarm',calls};
@@ -93,8 +95,11 @@ export async function runRuaAgentLoop({
    .map(([view,v])=>view+' '+JSON.stringify(v.bestNewFloor.map(n=>+n.toFixed(4))));
   const advice='当前 leadsToVisited=false 的可达新地板参考点：'+(alternatives.join('；')||'暂无，请换视角观察')+'。';
   if(revisitWarning&&turns.length)turns.at(-1).feedback+=' '+advice;
+  const recoverySample=recoveryPending;
+  recoveryPending=false;
   const reply=await decide({
    episodeId:episode.id,
+   ...(recoverySample?{recoverySample:true}:{}),
    packets,
    turns:turns.slice(-6),
    state:{
@@ -114,12 +119,14 @@ export async function runRuaAgentLoop({
   const record={captureTick,latencyMs:reply.latencyMs,callId:reply.callId,usage:reply.usage,action:reply.action,from:[...episode.robot]};
   calls.push(record);
   if(!reply.ok||!reply.action){
+   previousFailure=null;repeatedAction=null;repetitions=0;
    turns.push({assistant:'(invalid response)',feedback:`上轮输出解析失败（${reply.error??'invalid-json'}），请按工具格式重新输出单个 JSON。`});
    notify(`格式解析失败（${reply.error??'invalid'}），自动重规划。`);
    continue;
   }
 
   const {thought,tool,args}=reply.action;
+  if(tool!=='navigate_to_pixel'){previousFailure=null;repeatedAction=null;repetitions=0;}
   const assistantText=JSON.stringify(reply.action);
   notify(`${thought} · ${tool} ${JSON.stringify(args)}`);
 
@@ -132,6 +139,7 @@ export async function runRuaAgentLoop({
    feedback=`已切换下一轮观测模式为 ${viewMode}。`;
   }else if(tool==='turn_in_place'){
    const res=await act({type:'nav-turn',degrees:args.yawDeltaDeg});
+   if(res.reason==='turned')bannedViews.clear();
    record.receipt=res.reason;
    feedback=`已执行原地转向 ${args.yawDeltaDeg}°，结果：${res.reason}。`;
   }else if(tool==='inspect_3d_point'){
@@ -175,8 +183,11 @@ export async function runRuaAgentLoop({
    }
   }else if(tool==='navigate_to_pixel'){
    const f=views.get(args.view);
-   const hit=snapFloorPixel(f.scan,args.point);
-   if(!hit.hit){
+   const banned=bannedViews.has(args.view);
+   const hit=banned?null:snapFloorPixel(f.scan,args.point);
+   if(banned){
+    record.receipt='banned-floor-view';
+   }else if(!hit.hit){
     record.receipt='depth-out-of-range';
     feedback=`所选点超出 4.5m 深度量程，请选更近的可见地板。`;
    }else if(!floorHit(hit.position[1],f.scan.floorRange)){
@@ -197,6 +208,27 @@ export async function runRuaAgentLoop({
      loopNote=' 距早期轨迹不足 0.60m。'+(blockReturn?'连续折返，未再次执行。':'已回到走过的位置。');
     }
     feedback=`导航执行结果：${res.reason}（移动 ${moved.toFixed(2)}m${hit.snapped?'，已自动微吸附到最近地板':''}），当前位姿 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}]。${loopNote}`;
+   }
+   if(recoverFloorFailures){
+    const failed=['not-floor','blocked','depth-out-of-range','banned-floor-view'].includes(record.receipt);
+    const moved=episode.robot.some((v,i)=>v!==record.from[i]);
+    if(moved)bannedViews.clear();
+    if(failed&&!moved&&previousFailure&&(previousFailure.view===args.view||
+      Math.hypot(...args.point.map((v,i)=>v-previousFailure.point[i]))<.06)){
+     bannedViews.add(args.view);
+    }
+    previousFailure=failed&&!moved?args:null;
+    if(bannedViews.size){
+     const options=Object.entries(viewClearance).filter(([view,v])=>!bannedViews.has(view)&&!v.leadsToVisited&&
+      v.bestNewFloor&&v.openDepthM>viewClearance[args.view].openDepthM).sort((a,b)=>b[1].openDepthM-a[1].openDepthM);
+     feedback+=' 当前位姿禁用视图 '+[...bannedViews].join('/')+'，重复地板导航无效。'+
+      (options.length?'更开阔且未访问的可达地板：'+options.map(([view,v])=>view+' '+JSON.stringify(v.bestNewFloor)+' '+v.openDepthM+'m').join('；'):'请先原地转向，再从新视角选择地板。');
+    }
+    const key=banned?JSON.stringify([args.view,...args.point]):null;
+    repetitions=key?(key===repeatedAction?repetitions+1:1):0;
+    repeatedAction=key;
+    if(repetitions===3)recoveryPending=true;
+    if(recoverySample&&repetitions>=4)return {calls,reason:'repeated-banned-navigation'};
    }
   }
   record.to=[...episode.robot];

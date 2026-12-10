@@ -45,15 +45,25 @@ export async function createApartmentPresentation(app,meshes,camera){
  }
  root.addComponent('render',{meshInstances:instances,castShadows:false});
  const atlas=indoorReflections(device),ambient=app.scene.ambientLight.clone(),previousAtlas=app.scene.envAtlas;
- const light=app.root.findByName('Room fill'),before=light.light.castShadows;
+ const lights=app.root.findComponents('light').filter(l=>l.entity.name==='Room fill');
+ const intensities=lights.map(l=>l.intensity),before=lights[0].castShadows,exposure=app.scene.exposure;
  const frame=new pc.CameraFrame(app,camera.camera);frame.rendering.sceneDepthMap=true;
- frame.rendering.toneMapping=pc.TONEMAP_ACES;frame.bloom.intensity=.045;frame.bloom.blurLevel=4;frame.update();
+ frame.rendering.toneMapping=pc.TONEMAP_ACES;frame.bloom.intensity=.035;frame.bloom.blurLevel=4;frame.update();
+ // The spectator half-resolution pass feeds only bloom (depth of field disabled).
+ frame.renderPassCamera.scenePassHalf.shader=pc.ShaderUtils.createShader(device,{
+  uniqueName:'Nav02BloomBrightPass',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexChunk:'quadVS',
+  fragmentGLSL:`precision highp float; uniform sampler2D sourceTexture; varying vec2 uv0;
+   void main(){vec3 c=texture2D(sourceTexture,uv0).rgb;float y=dot(c,vec3(.2126,.7152,.0722));
+   gl_FragColor=vec4(c*max(0.,y-1.45)/max(y,.0001),1.);}`
+ });
  let previous=null,lastFrame=-1;
  return {reset(){lastFrame=-1;},setVisible(kind,pass){
    const on=apartmentPass(kind,pass);if(on===previous)return;previous=on;
-   root.enabled=on;app.scene.ambientLight=on?new pc.Color(.24,.24,.24):ambient;
-   app.scene.envAtlas=on?atlas:previousAtlas;light.light.castShadows=on||before;
-   if(on){light.light.shadowType=pc.SHADOW_PCF3_32F;light.light.shadowDistance=14;light.light.shadowResolution=1024;}
+   root.enabled=on;app.scene.ambientLight=on?new pc.Color(.10,.10,.10):ambient;
+   app.scene.envAtlas=on?atlas:previousAtlas;app.scene.exposure=on?.90:exposure;
+   lights.forEach((light,i)=>{light.intensity=on?(i===0?.82:.08):intensities[i];});
+   lights[0].castShadows=on||before;
+   if(on){lights[0].shadowType=pc.SHADOW_PCF3_32F;lights[0].shadowDistance=14;lights[0].shadowResolution=1024;}
   },update(fields){
    const {frame:index,glow}=surfacePlayback(fields,meta);mat.setParameter('glow',glow);
    if(index===lastFrame)return;lastFrame=index;

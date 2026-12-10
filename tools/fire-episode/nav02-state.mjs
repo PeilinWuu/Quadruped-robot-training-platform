@@ -13,11 +13,12 @@ export function surfacePlayback(fields,meta){
   glow:Math.min(1,Math.max(0,fields.flame||fields.smoke*.35))};
 }
 
-export function modernCamera(episode,y){
+export function modernCamera(episode,y,geometry,trackingShot){
  const [x,z]=episode.robot, fire=episode.ood.sourcePosition;
  if(episode.pending?.type==='moveTo'&&!episode.visualTargetRegistration)
-  return {position:[x+Math.cos(episode.heading)*-.68,y+1.36,z+Math.sin(episode.heading)*.68],target:[x,y+.34,z]};
+  return trackingShot(episode.robot,y,[Math.cos(episode.heading),-Math.sin(episode.heading)],geometry);
  if(episode.pending?.type==='suppress'||episode.done)
-  return {position:[-1.58,1.68,2.45],target:[(x+fire[0])/2,.48,(z+fire[2])/2]};
+  {const length=Math.hypot(fire[0]-x,fire[2]-z)||1;
+   return trackingShot(episode.robot,y,[(fire[0]-x)/length,(fire[2]-z)/length],geometry,fire);}
  return {position:[-2.10,1.60,2.66],target:[fire[0],.56,fire[2]]};
 }

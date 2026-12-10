@@ -83,7 +83,9 @@ export class OodEpisode extends CandidateEpisode {
   // DEMO01-only visual response. Environment rendering/scoring stays outside policy inputs.
   if(this.ood.scene==='modern-apartment'){
    const suppression=Math.min(1,this.dose/4);
-   return {flame:flame*(1-.90*suppression),smoke:on?(flame?1-.65*suppression:Math.exp(-age/this.config.smokeDecay)):0,
+   // Store the display density at fixed precision across browser and Node libm implementations.
+   const residualSmoke=Math.round(Math.exp(-age/this.config.smokeDecay)*1e9)/1e9;
+   return {flame:flame*(1-.90*suppression),smoke:on?(flame?1-.65*suppression:residualSmoke):0,
     sourceTime:Math.max(0,(this.extinguishedAt??this.time)-this.sourceOnset),smokeColor:[.18,.19,.20]};
   }
   if(this.ood.scene==='living-room-showcase')return {

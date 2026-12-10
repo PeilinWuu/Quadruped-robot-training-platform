@@ -63,7 +63,7 @@ def prepare():
     length=np.linalg.norm(pos[row]-pos[col],axis=1)
     # Delayed conduction along the actual surface. Units are artistic timing controls.
     arrival=np.full(len(pos),np.inf)
-    arrival[(owner==82)&(np.linalg.norm(pos-ignition,axis=1)<.14)]=0
+    arrival[(owner==82)&(np.linalg.norm(pos-ignition,axis=1)<.12)]=0
     assert np.isfinite(arrival).any()
     link_a=[];link_b=[];weights=[]
     # Use sparse representatives to sample radiant exchange between disconnected bodies.
@@ -85,8 +85,8 @@ def prepare():
     radiative=coo_matrix((weights,(link_a,link_b)),shape=(len(pos),len(pos))).tocsr()
     radiative=radiative+radiative.T
     fabric=np.array([objs[i]['flammabilityClass']=='fabric_fast' for i in owner])
-    edgeDelay=length/np.where(fabric[col],.28,.105)
-    dose=np.zeros(len(pos));fps=12;frames=180
+    edgeDelay=length/np.where(fabric[col],.035,.015)
+    dose=np.zeros(len(pos));fps=12;frames=240
     samples=[];sources=[]
     for frame in range(frames):
         t=frame/fps
@@ -95,8 +95,10 @@ def prepare():
             np.minimum.at(arrival,row,arrival[col]+edgeDelay)
             np.minimum.at(arrival,col,arrival[row]+edgeDelay)
         age=np.maximum(0,t-arrival);power=np.minimum(1,age*4)*np.exp(-age/12)
-        dose+=np.minimum(2,radiative@power)/fps
-        start=(dose>np.where(fabric,.50,1.8))&(arrival>t)
+        flux=np.minimum(1,radiative@power)
+        dose+=flux/fps
+        # Early-fire scenario: a preheating phase followed by local, occlusion-gated ignition.
+        start=(t>=12.5)&(dose>np.where(fabric,2.2,8.5))&(arrival>t)
         arrival[start]=t
         state=[]
         for slot,(nodes,indices) in zip(slots,face_ids):
@@ -107,6 +109,9 @@ def prepare():
         samples.append(np.rint(255*np.vstack(state)).astype('u1'))
         sources.append(np.rint(power*255).astype('u1'))
     surface=OUT/'surface';surface.mkdir(exist_ok=True)
+    for i in [82,86,243]:
+        mask=owner==i
+        print('mesh',i,'first ignition',arrival[mask].min(),'peak dose',dose[mask].max(),flush=True)
     blob=np.stack(samples).tobytes();(surface/'char-ember.bin').write_bytes(blob)
     idx=0
     for s in slots:s['faceOffset']=idx;idx+=s['faceCount']
@@ -117,7 +122,7 @@ def prepare():
     (surface/'metadata.json').write_text(json.dumps(metadata,indent=2))
     source=np.stack(sources);active=source.max(0)>0
     # Keep the no-source samples out of the solver's voxel kernel.
-    np.savez_compressed(surface/'sources.npz',positions=pos[active].astype('f4'),levels=source[:,active])
+    np.savez_compressed(surface/'sources.npz',positions=pos[active].astype('f4'),levels=source[:,active],mesh=owner[active])
     print('active bounds',pos[active].min(0),pos[active].max(0),'active slots',
           [(s['mesh'],np.isfinite(arrival[owner==s['mesh']]).sum()) for s in slots if np.any(arrival[owner==s['mesh']]<frames/fps)],flush=True)
 if __name__=='__main__':prepare()

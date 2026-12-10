@@ -6,6 +6,28 @@ import * as pc from 'playcanvas';
 const lerp=(a,b,t)=>a+(b-a)*t;
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 
+// Spectator only. Pull the camera in before foreground furniture fills the frame.
+export function apartmentTrackingShot(robot,y,forward,geometry,subject=null){
+ const [x,z]=robot,[dx,dz]=forward;
+ const focus=[x,y+.46,z],side=subject?1.25:.48,back=subject?1.25:2.0;
+ let best;
+ for(const offset of [side,-side,0]){
+  const delta=[-back*dx-offset*dz,subject?.78:.72,-back*dz+offset*dx];
+  const length=Math.hypot(...delta),direction=delta.map(v=>v/length);
+  let range=length;
+  for(const s of [-.23,0,.23]){
+   const rayOrigin=[x-s*dz,focus[1],z+s*dx];
+   const hit=geometry.raycast(rayOrigin,direction,{near:.03,far:length+.18});
+   if(hit)range=Math.min(range,Math.max(.1,hit.distance-.18));
+  }
+  const position=focus.map((v,i)=>v+range*direction[i]);
+  const target=subject?[(x+subject[0])/2,.48,(z+subject[2])/2]:[x+.88*dx,y+.48,z+.88*dz];
+  const score=range+(subject&&geometry.visible(position,subject,false,.08)?1:0);
+  if(!best||score>best.score)best={position,target,score};
+ }
+ return best;
+}
+
 export function createFireAmbience(app){
  const root=new pc.Entity('Showcase fire ambience');
  app.root.addChild(root);
@@ -69,13 +91,13 @@ export function createFireAmbience(app){
  charPlane.enabled=false;
  root.addChild(charPlane);
 
- let charAccum=0,lastTime=0,activeFlag=false;
+ let charAccum=0,lastTime=0,activeFlag=false,displayVisible=false;
  return {
   reset(){charAccum=0;lastTime=0;light.light.intensity=0;charPlane.enabled=false;embers.forEach(e=>{e.entity.enabled=false;});},
-  setVisible(visible){root.enabled=activeFlag&&visible;},
-  update({enabled,anchor,flame,smoke,simTime}){
+  setVisible(visible){displayVisible=visible;root.enabled=activeFlag&&visible;},
+  update({enabled,anchor,flame,smoke,simTime,apartment=false}){
    activeFlag=Boolean(enabled&&anchor);
-   root.enabled=activeFlag;
+   root.enabled=activeFlag&&(!apartment||displayVisible);
    if(!activeFlag)return;
    const dt=simTime>=lastTime?Math.min(.2,simTime-lastTime):0;
    if(simTime<lastTime)charAccum=0;
@@ -83,9 +105,10 @@ export function createFireAmbience(app){
    if(flame>.05)charAccum=Math.min(1,charAccum+dt*.085*flame);
    const flicker=.82+.12*Math.sin(simTime*13.7)+.08*Math.cos(simTime*23.1+.7)+.06*Math.sin(simTime*37.3);
    light.setPosition(anchor[0]+.04*Math.sin(simTime*9),anchor[1]+.36,anchor[2]+.04*Math.cos(simTime*11));
-   light.light.intensity=flame*3.2*flicker;
+   light.light.intensity=flame*(apartment?.65:3.2)*flicker;
+   if(apartment)light.light.range=1.7;
    charPlane.setPosition(anchor[0],anchor[1]+.012,anchor[2]+.02);
-   charPlane.enabled=charAccum>.02;
+   charPlane.enabled=!apartment&&charAccum>.02;
    charMat.setParameter('uChar',charAccum);
    charMat.setParameter('uGlow',flame*flicker);
    const showEmbers=flame>.08;

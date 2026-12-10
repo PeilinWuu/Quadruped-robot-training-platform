@@ -33,7 +33,7 @@ import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,revi
 import {createVolume} from './volume.mjs';
 import {createSprayVolume} from './spray-volume.mjs';
 import {createExtinguisherRig} from './extinguisher-rig.mjs';
-import {createFireAmbience,CinematicDirector} from './cinematic-director.mjs';
+import {apartmentTrackingShot,createFireAmbience,CinematicDirector} from './cinematic-director.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
 import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
@@ -147,6 +147,7 @@ async function runNavExplorer(){
  };
  if(!legacyEngine){
   const result=await runRuaAgentLoop({
+   recoverFloorFailures:modern,
    episode,alarm,acquire:acquireView,act,drawMap:drawOnlineMap,
    packPackets:packRuaPackets,
    canHandoff:()=>Boolean(findWork()),
@@ -321,7 +322,7 @@ const anomaly=createStoveAnomaly(app);
 const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
 function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_appliance_tv'))return 'tv';if(n.name==='F_appliance_hob'||n.name.startsWith('STOVE_'))return 'stove';}return 'other';}
 function poseFor(kind){
- if(kind==='spectator')return modern&&director.enabled?modernCamera(episode,robotFloor()):director.enabled?director.pose():orbit.pose();
+ if(kind==='spectator')return modern&&director.enabled?modernCamera(episode,robotFloor(),depthGeometry,apartmentTrackingShot):director.enabled?director.pose():orbit.pose();
  if(kind==='fixed'&&modern)return {position:[-1.04444444,1.98,2.1625],target:[-3.75025654,.21720629,2.93220177]};
  const kitchen=episode.kitchen;
  if(kind==='fixed')return episode.ood?.scene==='living-room-showcase'?{position:[5.2,2.25,-4.0],target:[5.0,.8,-2.1]}:
@@ -394,7 +395,7 @@ function sync(){
  const activeField=f.oodSource??f;
  presentation?.update(activeField,s.simTime);
  volume.update(activeField);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
- fireAmbience.update({enabled:modern||episode?.ood?.scene==='living-room-showcase',anchor:episode?.ood?.sourcePosition,flame:activeField.flame??0,smoke:activeField.smoke??0,simTime:s.simTime});
+ fireAmbience.update({apartment:modern,enabled:modern||episode?.ood?.scene==='living-room-showcase',anchor:episode?.ood?.sourcePosition,flame:activeField.flame??0,smoke:activeField.smoke??0,simTime:s.simTime});
  const nowSec=performance.now()/1000,dirDt=Math.min(.1,Math.max(.001,nowSec-directorLastNow));directorLastNow=nowSec;
  if(director.enabled)director.update(dirDt,{simTime:s.simTime,robot:s.robot,heading:gaitState.yaw??s.heading,pendingType:s.pending?.type??null,done:s.done,fireAnchor:episode?.ood?.sourcePosition,isNav:navScene,flame:activeField.flame??0});
  screen.enabled=s.simTime<episode.config.occlusionUntil;
@@ -441,8 +442,8 @@ app.on('frameend',()=>{
   const distance=Math.hypot(...episode.robot.map((n,i)=>n-episode.startPosition[i]));
   if(episode.done&&episode.outcome?.conclusion==='controlled')key='after_char';
   else if(episode.pending?.type==='suppress'&&episode.pending.used>.3)key='suppress_hero';
-  else if(episode.pending?.type==='moveTo'&&distance>3&&!episode.visualTargetRegistration)key='corridor_nav';
-  else if(episode.time>=6&&!episode.pending&&!episode.done&&!episode.visualTargetRegistration)key='fire_spread';
+  else if(episode.pending?.type==='moveTo'&&distance>5&&!episode.visualTargetRegistration)key='corridor_nav';
+  else if(episode.time>=16&&!episode.pending&&!episode.done&&!episode.visualTargetRegistration)key='fire_spread';
   if(key&&!apartmentStills[key])apartmentStills[key]={tick:episode.tick,image:canvas.toDataURL('image/png')};
  }
  $('live-'+view+'-caption').textContent=`${available?'实时预览':'传感器缺帧'} · t=${episode.time.toFixed(2)} s · tick ${episode.tick}${view==='thermal'?' · 相对表面热状态':''}`;

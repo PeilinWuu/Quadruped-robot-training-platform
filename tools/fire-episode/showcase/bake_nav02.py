@@ -18,7 +18,8 @@ positions=sources['positions']
 cell=.045
 lo=np.floor((positions.min(0)-[.65,.16,.65])/cell)*cell
 hi=np.ceil((positions.max(0)+[.65,.65,.65])/cell)*cell
-hi[1]=max(hi[1],3.15)
+hi[1]=max(hi[1],10.8)
+frames=len(sources['levels'])
 hou.setUpdateMode(hou.updateMode.Manual)
 hou.hipFile.load(str(DEFAULT_REFERENCE),suppress_save_prompt=True,ignore_load_warnings=True)
 hou.takes.setCurrentTake(hou.takes.rootTake())
@@ -40,7 +41,7 @@ t=np.clip(int(hou.frame())-1,0,len(levels)-1)
 arr=np.zeros(np.prod(res),np.float32);np.maximum.at(arr,indices,levels[t]/255.)
 arr=arr.reshape(tuple(res[::-1]))
 # A one-cell surface shell supplies the adjacent gas on either side of thin upholstery.
-arr=np.maximum(arr,np.roll(arr,1,axis=1)*.68)
+arr[:,1:,:]=np.maximum(arr[:,1:,:],arr[:,:-1,:]*.68)
 g.addAttrib(hou.attribType.Prim,'name','')
 for field,scale in [('fuel',.75),('fuel_mask',.72),('temperature',1.55),('density',.28)]:
  v=g.createVolume(*map(int,res),hou.BoundingBox(*(lo.tolist()+(lo+res*cell).tolist())))
@@ -65,11 +66,11 @@ for name,value in params.items():
  p=solver.parm(name)
  if p.isLocked():p.lock(False)
  p.set(value,follow_parm_reference=False)
-hou.setFps(12);hou.playbar.setFrameRange(1,180)
+hou.setFps(12);hou.playbar.setFrameRange(1,frames)
 hou.hipFile.save(str(dest/'nav02.hipnc'))
 hou.setUpdateMode(hou.updateMode.AutoUpdate)
 start=time.monotonic()
-for frame in range(1,181):
+for frame in range(1,frames+1):
  hou.setFrame(frame);g=solver.geometry()
  if src.errors() or solver.errors():raise RuntimeError((src.errors(),solver.errors()))
  g.saveToFile(str(dest/f'cache/fire.{frame:04d}.bgeo.sc'))
@@ -78,11 +79,15 @@ report=dict(houdini=hou.applicationVersionString(),fps=12,cellSize=cell,wallSeco
  collisionSha256=sha(OUT/'modern_apartment_depth.glb'),sourceSha256=sha(surface),hipSha256=sha(dest/'nav02.hipnc'))
 (dest/'report.json').write_text(json.dumps(report))
 target=OUT/'fire_volume'
-sys.argv=['export_browser.py',str(dest),'--output',str(target),'--first','1','--last','180','--stride','1','--translation','0','0','0','--cell-size',str(cell),'--lower',*map(str,lo),'--upper',*map(str,hi),'--fields','density','flame','fuel_mask','--field-scales','16','3','5','--bake-hip',str(DEFAULT_REFERENCE)]
+sys.argv=['export_browser.py',str(dest),'--output',str(target),'--first','1','--last',str(frames),'--stride','1','--translation','0','0','0','--cell-size',str(cell),'--lower',*map(str,lo),'--upper',*map(str,hi),'--fields','density','flame','fuel_mask','--field-scales','16','3','5','--bake-hip',str(DEFAULT_REFERENCE)]
 runpy.run_path(str(ROOT/'tools/houdini-fire-test/export_browser.py'),run_name='__main__')
 meta=json.loads((target/'metadata.json').read_text()); meta.update(fps=12,sourceFps=12,renderProfile='nav02-fire-v1',sourcePosition=json.loads((OUT/'scene_manifest.json').read_text())['ignition']['point'])
 for f in meta['frames']:
  if any(f['clippedFraction']) or sha(target/f['file'])!=f['sha256']:raise ValueError('Invalid frame '+f['file'])
+w,h,d=meta['dimensions']
+top_peak=max(int(np.fromfile(target/f['file'],np.uint8).reshape(d,h,w,4)[:,-1,:,:3].max()) for f in meta['frames'])
+meta['upperSlicePeakUNorm8']=top_peak
+if top_peak:raise ValueError(f'Nonempty top slice: {top_peak}')
 (target/'metadata.json').write_text(json.dumps(meta,indent=2))
 (target/'metadata.sha256').write_text(sha(target/'metadata.json')+'  metadata.json\n')
 print('Finished verified apartment volume',flush=True)

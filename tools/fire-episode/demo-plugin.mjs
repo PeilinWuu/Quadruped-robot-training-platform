@@ -55,8 +55,13 @@ function assets(){
     }
   }
   const apartment=path.join(root,'outputs/fire_demo_showcase/scenes/modern_apartment');
+  const manifest=path.join(apartment,'fire_volume/metadata.json');
+  const apartmentFrames=fs.existsSync(manifest)?JSON.parse(fs.readFileSync(manifest,'utf8')).frames.map(({file})=>{
+   if(!/^frame_\d{3}\.bin$/.test(file))throw Error('unsafe apartment volume frame');
+   return 'fire_volume/'+file;
+  }):[];
   for(const name of ['modern_apartment_render.glb','depth.bin','depth.json','surface/metadata.json','surface/char-ember.bin','fire_volume/metadata.json',
-   ...Array.from({length:180},(_,i)=>'fire_volume/frame_'+String(i).padStart(3,'0')+'.bin')]){
+   ...apartmentFrames]){
    map.set('/nav02-assets/'+name,path.join(apartment,name));
   }
   return map;
@@ -184,7 +189,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       }
       if(pathname==='/fire-demo-api/rua-decide'){
         if(!nav01||offline||comparison)throw Error('RUA agent unavailable');
-        if(!ruaGateways.has(navArchive+preset))ruaGateways.set(navArchive+preset,new RuaAgentGateway({config:{...activeConfig,maxCallsPerServerSession:180},traceDirectory:path.join(root,'outputs/fire_demo_showcase',navArchive,'calls')}));
+        if(!ruaGateways.has(navArchive+preset))ruaGateways.set(navArchive+preset,new RuaAgentGateway({allowRecovery:caseId==='NAV02',config:{...activeConfig,maxCallsPerServerSession:180},traceDirectory:path.join(root,'outputs/fire_demo_showcase',navArchive,'calls')}));
         return send(await ruaGateways.get(navArchive+preset).decide(body));
       }
       if(pathname==='/fire-demo-api/commander-decide'){
