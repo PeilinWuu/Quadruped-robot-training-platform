@@ -15,6 +15,7 @@ import {CommanderGateway,parseDirective} from './commander-gateway.mjs';
 import {extendOodGeometry,getOodCase,OodEpisode} from './ood-suite.mjs';
 import {VisualGeometry,groundPixel,visualTargetRegistration} from './visual-geometry.mjs';
 import {validateSprayMetadata,sprayEnvelope} from './showcase-volume-contract.mjs';
+import {loadDisplayPayload,validatePayloadMetadata} from './extinguisher-rig.mjs';
 const nav=new Navigation(JSON.parse(fs.readFileSync(new URL('../../outputs/fire_episode_v1/navigation.json',import.meta.url))));
 const geometry=JSON.parse(fs.readFileSync(new URL('../../outputs/fire_app_demo/candidate-geometry.json',import.meta.url)));
 const make=(config={})=>new CandidateEpisode(nav,geometry,config,17,'test');
@@ -70,6 +71,22 @@ test('spray metadata validates grid, non-emission, filenames and hashes; fade is
  assert.equal(sprayEnvelope({active:false,simTime:2,lastActiveTime:null}),0);
  assert.ok(Math.abs(sprayEnvelope({active:false,simTime:2.2,lastActiveTime:2})-.5)<1e-10);
  assert.equal(sprayEnvelope({active:false,simTime:3,lastActiveTime:2}),0);
+});
+
+test('display payload only replaces fallback after valid metadata and a successful model load',async()=>{
+ const valid={schema:'go2-fire-payload-v1',scale:.45,triangleCount:29928,
+  gimbalPivot:[.076,.14,0],nozzleTip:[.185,.152,0],
+  textures:['baseColorTexture','metallicRoughnessTexture','normalTexture'].map(name=>({name,width:1024,height:1024}))};
+ const model={};
+ assert.deepEqual(await loadDisplayPayload(async()=>valid,async()=>model),{metadata:valid,entity:model});
+ let loads=0;
+ assert.equal(await loadDisplayPayload(async()=>null,async()=>{loads++;}),null);
+ assert.equal(loads,0);
+ assert.equal(await loadDisplayPayload(async()=>valid,async()=>{throw Error('missing');}),null);
+ assert.equal(validatePayloadMetadata(valid),valid);
+ assert.throws(()=>validatePayloadMetadata({...valid,triangleCount:0}),/invalid Go2 fire payload/);
+ assert.throws(()=>validatePayloadMetadata({...valid,nozzleTip:[NaN,0,0]}),/invalid Go2 fire payload/);
+ assert.throws(()=>validatePayloadMetadata({...valid,textures:valid.textures.slice(0,2)}),/invalid Go2 fire payload/);
 });
 function act(e,a){const result=e.command(a);while(e.pending&&!e.done)e.step();return result;}
 function imageInput(e){

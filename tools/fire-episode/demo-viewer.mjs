@@ -311,7 +311,8 @@ async function ensureSceneAssets(){
  if(JSON.stringify(meta.sourcePosition)!==JSON.stringify(expected))throw Error('DEMO01 fire cache/location mismatch');
  const spray=await createSprayVolume(app,'/fire-showcase-data/spray_volume');
  const fire=await createVolume(app,base,p=>{$('status').textContent=`载入客厅 Pyro ${Math.round(p*100)}%`;});
- showcaseSpray=spray;showcaseVolume=fire;extinguisher=createExtinguisherRig(rig.robotRoot,spray);
+ showcaseSpray=spray;showcaseVolume=fire;extinguisher=createExtinguisherRig(rig.robotRoot,spray,{app,baseUrl:'/fire-showcase-equipment'});
+ await extinguisher.loadPayload();
 }
 function depthBoxes(){
  const xyz=v=>[v.x,v.y,v.z];
@@ -383,7 +384,7 @@ function setView(kind,pass='rgb'){
  candidateRoot.enabled=kind==='spectator'&&$('show-candidates').checked;
  displayPass=pass;const p=poseFor(kind),activeCamera=isDisplay?spectatorCamera:camera;camera.enabled=!isDisplay;spectatorCamera.enabled=isDisplay;activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
  rig.robotRoot.enabled=(kind==='fixed'||isDisplay)&&pass==='rgb';
- extinguisher?.setVisible((kind==='fixed'||isDisplay)&&pass==='rgb');
+ extinguisher?.setVisible((kind==='fixed'||isDisplay)&&pass==='rgb',isDisplay);
  presentation?.setVisible(isDisplay?'spectator':kind,pass);
  fireAmbience.setVisible(isDisplay&&pass==='rgb');
  volume?.setSpectatorPass?.(isDisplay&&pass==='rgb');

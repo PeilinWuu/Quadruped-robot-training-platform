@@ -64,6 +64,10 @@ function assets(){
    ...apartmentFrames]){
    map.set('/nav02-assets/'+name,path.join(apartment,name));
   }
+  const equipment=path.join(root,'outputs/fire_demo_showcase/equipment');
+  for(const name of ['go2_fire_payload.glb','go2_fire_payload.json']){
+   const file=path.join(equipment,name);if(fs.existsSync(file))map.set('/fire-showcase-equipment/'+name,file);
+  }
   return map;
 }
 export function demoMiddleware({gateway:providedGateway,candidateGateway:providedCandidateGateway,visualGateway:providedVisualGateway,localVision:providedLocalVision,localPolicy:providedLocalPolicy,comparison,offline=process.env.FIRE_DEMO_OFFLINE==='1'}={}) {
