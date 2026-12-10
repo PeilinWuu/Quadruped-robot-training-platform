@@ -1,28 +1,37 @@
 import {inspectPixel,scanHit,snapFloorPixel,VIEWS} from './online-mapper.mjs';
 
-function summarizeViewClearance(views){
+export function summarizeViewClearance(views,nav){
  const out={};
+ const origin=views.get('front').scan.pose.position;
+ const from=[origin[0],origin[2]],reachable=nav.reachableFloor(from);
  for(const view of VIEWS){
   const f=views.get(view);
   if(!f?.scan)continue;
   const {width,height,depth,maxRange}=f.scan;
   const depths=[];
-  let bestFloor=null,bestFloorDist=0;
+  let best=null,seenCount=0,floorCount=0;
   const y0=Math.floor(height*.45),y1=Math.min(height-1,Math.floor(height*.82));
   for(let y=y0;y<=y1;y+=2){
    for(let x=Math.floor(width*.12);x<=Math.floor(width*.88);x+=3){
     const d=depth[y*width+x];
     depths.push(d);
-    if(d>bestFloorDist&&d<maxRange){
-     const uv=[(x+.5)/width,(y+.5)/height];
-     const h=scanHit(f.scan,uv);
-     if(h.hit&&Math.abs(h.position[1])<=.08){bestFloorDist=d;bestFloor=[+uv[0].toFixed(2),+uv[1].toFixed(2)];}
+    if(!(d>0&&d<maxRange))continue;
+    const uv=[(x+.5)/width,(y+.5)/height],h=scanHit(f.scan,uv);
+    const to=[h.position[0],h.position[2]],distance=Math.hypot(to[0]-from[0],to[1]-from[1]);
+    if(!h.hit||Math.abs(h.position[1])>.08||!reachable[nav.index(to)])continue;
+    floorCount++;
+    if(nav.trail.some(p=>Math.hypot(p[0]-to[0],p[1]-to[1])<.60)){seenCount++;continue;}
+    if(distance<.60)continue;
+    const frontier=nav.facesFrontier(from,to);
+    if(!best||Number(frontier)>Number(best.frontier)||(frontier===best.frontier&&distance>best.distance)){
+     best={uv,frontier,distance};
     }
    }
   }
   depths.sort((a,b)=>a-b);
   const p90=depths.length?depths[Math.min(depths.length-1,Math.floor(depths.length*.9))]:0;
-  out[view]={openDepthM:+p90.toFixed(1),deepestFloor:bestFloor,floorDistM:+bestFloorDist.toFixed(1)};
+  out[view]={openDepthM:+p90.toFixed(1),bestNewFloor:best?.uv??null,
+   leadsToVisited:floorCount>0&&seenCount>=floorCount/2,leadsToFrontier:best?.frontier??false};
  }
  return out;
 }
@@ -37,8 +46,9 @@ export async function runRuaAgentLoop({
  episode,alarm,acquire,decide,act,notify,drawMap,stopped,
  packPackets,canHandoff=()=>true,engageLocalSuppression,maxTurns=24,
 }){
- const turns=[],calls=[],visitedPoses=[[...episode.robot]];
- let mappedFire=null,viewMode='quad',revisitWarning=null;
+ const turns=[],calls=[];
+ let mappedFire=null,viewMode='quad',revisitWarning=null,repeatBlocks=0;
+ const inspected=new Set();
  if(!alarm)return {reason:'no-fixed-rgb-alarm',calls};
 
  while(!episode.done&&!stopped()){
@@ -78,7 +88,11 @@ export async function runRuaAgentLoop({
   const packets=await packPackets({alarm,views,tick:captureTick,mode:viewMode});
   viewMode='quad';
 
-  const viewClearance=summarizeViewClearance(views);
+  const viewClearance=summarizeViewClearance(views,episode.nav);
+  const alternatives=Object.entries(viewClearance).filter(([,v])=>!v.leadsToVisited&&v.bestNewFloor)
+   .map(([view,v])=>view+' '+JSON.stringify(v.bestNewFloor.map(n=>+n.toFixed(4))));
+  const advice='当前 leadsToVisited=false 的可达新地板参考点：'+(alternatives.join('；')||'暂无，请换视角观察')+'。';
+  if(revisitWarning&&turns.length)turns.at(-1).feedback+=' '+advice;
   const reply=await decide({
    episodeId:episode.id,
    packets,
@@ -95,6 +109,7 @@ export async function runRuaAgentLoop({
     ...(revisitWarning?{revisitWarning}:{}),
    },
   });
+  const previousWarning=revisitWarning;
   revisitWarning=null;
   const record={captureTick,latencyMs:reply.latencyMs,callId:reply.callId,usage:reply.usage,action:reply.action,from:[...episode.robot]};
   calls.push(record);
@@ -121,9 +136,17 @@ export async function runRuaAgentLoop({
    feedback=`已执行原地转向 ${args.yawDeltaDeg}°，结果：${res.reason}。`;
   }else if(tool==='inspect_3d_point'){
    const f=views.get(args.view);
-   const info=inspectPixel({rgbPixels:f.rgb,thermalPixels:f.thermal,depthScan:f.scan,uv:args.point,width:f.width,height:f.height});
-   record.receipt='inspected';
-   feedback=`3D 测量结果（${args.view} ${JSON.stringify(args.point)}）：${JSON.stringify(info)}。`;
+   const pixel=args.point.map((v,i)=>{const dim=i?f.scan.height:f.scan.width;return Math.min(dim-1,Math.floor(v*dim));});
+   const key=JSON.stringify([f.scan.pose,args.view,pixel]);
+   if(inspected.has(key)){
+    record.receipt=revisitWarning='repeat-inspect';
+    feedback='同位姿同视图的深度像素已经测量，未重复执行。请改选可达的新地板点。';
+   }else{
+    inspected.add(key);
+    const info=inspectPixel({rgbPixels:f.rgb,thermalPixels:f.thermal,depthScan:f.scan,uv:args.point,width:f.width,height:f.height});
+    record.receipt='inspected';
+    feedback=`3D 测量结果（${args.view} ${JSON.stringify(args.point)}）：${JSON.stringify(info)}。`;
+   }
   }else if(tool==='mark_survivor'){
    const f=views.get(args.view);
    const h=scanHit(f.scan,args.point);
@@ -160,15 +183,18 @@ export async function runRuaAgentLoop({
     record.receipt='not-floor';
     feedback=`所选点及其邻域均为障碍物（高度 ${hit.position[1].toFixed(2)}m），请选地面空白处。`;
    }else{
-    const res=await act({type:'nav-checkpoint',to:[hit.position[0],hit.position[2]]});
+    const to=[hit.position[0],hit.position[2]];
+    // Snapshot the trail before walking: this step's breadcrumbs are not a revisit.
+    const oldTrail=episode.nav.trail.filter(p=>Math.hypot(p[0]-record.from[0],p[1]-record.from[1])>=.60);
+    const revisits=p=>oldTrail.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<.60);
+    const blockReturn=previousWarning==='visited-position'&&alternatives.length>0&&revisits(to);
+    const res=blockReturn?{reason:'repeat-return-blocked'}:await act({type:'nav-checkpoint',to});
     record.receipt=res.reason;
     const moved=Math.hypot(episode.robot[0]-record.from[0],episode.robot[1]-record.from[1]);
-    const prevIdx=visitedPoses.slice(0,-1).findIndex(p=>Math.hypot(p[0]-episode.robot[0],p[1]-episode.robot[1])<.6);
-    if(moved>=.35)visitedPoses.push([...episode.robot]);
     let loopNote='';
-    if(prevIdx>=0&&moved>=.35){
-     revisitWarning=`当前位置 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}] 与早期已访位置重合（正在折返），请改选尚未走过的开阔通道！`;
-     loopNote=` 注意：${revisitWarning}`;
+    if(blockReturn||(moved>=.35&&revisits(episode.robot))){
+     revisitWarning='visited-position';
+     loopNote=' 距早期轨迹不足 0.60m。'+(blockReturn?'连续折返，未再次执行。':'已回到走过的位置。');
     }
     feedback=`导航执行结果：${res.reason}（移动 ${moved.toFixed(2)}m${hit.snapped?'，已自动微吸附到最近地板':''}），当前位姿 [${episode.robot[0].toFixed(2)}, ${episode.robot[1].toFixed(2)}]。${loopNote}`;
    }
@@ -176,6 +202,8 @@ export async function runRuaAgentLoop({
   record.to=[...episode.robot];
   turns.push({assistant:assistantText,feedback});
   if(record.receipt)notify(record.receipt);
+  repeatBlocks=['repeat-inspect','repeat-return-blocked'].includes(record.receipt)?repeatBlocks+1:0;
+  if(repeatBlocks>=2)return {calls,reason:'repeated-tool-without-progress'};
  }
  return {calls,reason:'navigation-ended'};
 }

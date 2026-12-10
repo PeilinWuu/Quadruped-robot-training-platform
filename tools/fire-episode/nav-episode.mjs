@@ -6,6 +6,10 @@ import {WAYPOINTS} from './episode-v1.mjs';
 export class NavEpisode extends OodEpisode{
  // The existing kitchen spawn is the only authored pose. No waypoints are used for paths.
  get kitchen(){return true;}
+ step(){
+  super.step();
+  this.nav.recordTrail(this.robot);
+ }
  navigationArrived(p){if(!p.exploration)super.navigationArrived(p);}
  integrate(scan){
   this.nav.integrateDepthScan(scan);

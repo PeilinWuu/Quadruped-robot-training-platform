@@ -95,6 +95,32 @@ export class OnlineDepthMapper extends Navigation {
   const last=this.trail.at(-1);
   if(!last||dist(last,pos)>=.15)this.trail.push([pos[0],pos[1]]);
  }
+ // Flood only the observed, inflated free component once per four-view scan.
+ reachableFloor(from){
+  const {width,blocked}=this.data,seen=new Uint8Array(blocked.length);
+  if(!this.free(from))return seen;
+  const start=this.index(from),queue=[start];seen[start]=1;
+  for(let k=0;k<queue.length;k++){
+   const i=queue[k],x=i%width;
+   for(const j of [x>0?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
+    if(j>=0&&j<seen.length&&!seen[j]&&!blocked[j]){seen[j]=1;queue.push(j);}
+   }
+  }
+  return seen;
+ }
+ // A visible-floor endpoint faces a frontier if observed free cells ahead
+ // border unknown space. Stop at obstacles; never recommend stepping into UNKNOWN.
+ facesFrontier(from,to){
+  const length=dist(from,to);
+  if(!length)return false;
+  const dx=(to[0]-from[0])/length,dz=(to[1]-from[1])/length;
+  for(let d=this.data.cell;d<=.36;d+=this.data.cell){
+   const i=this.index([to[0]+dx*d,to[1]+dz*d]);
+   if(i<0||this.grid[i]===OCCUPIED)return false;
+   if(this.grid[i]===UNKNOWN)return true;
+  }
+  return false;
+ }
  markSurvivor(anchor,note=''){this.survivors.push({anchor:[...anchor],note:String(note||'').slice(0,120)});}
  voxel(p){return p.map(v=>Math.floor(v/.16)).join(',');}
  footprint(pos){

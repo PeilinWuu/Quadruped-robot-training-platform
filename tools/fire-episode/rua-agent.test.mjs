@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {OnlineDepthMapper,inspectPixel,simulateDepthScan,snapFloorPixel} from './online-mapper.mjs';
+import {OnlineDepthMapper,inspectPixel,simulateDepthScan,snapFloorPixel,viewPose,scanHit} from './online-mapper.mjs';
 import {RuaAgentGateway,parseRuaToolCall} from './rua-agent-gateway.mjs';
-import {runRuaAgentLoop} from './rua-agent-loop.mjs';
+import {runRuaAgentLoop,summarizeViewClearance} from './rua-agent-loop.mjs';
 
 test('snapFloorPixel rescues a jamb-grazing click onto the nearest valid floor pixel',()=>{
  const pose={position:[0,.5,0],target:[0,.25,1]};
@@ -69,6 +69,63 @@ test('RuaAgentGateway parses all seven orthogonal tools and sends multi-turn his
   });
   assert.equal(res.ok,true);assert.deepEqual(res.action,call);
  }finally{fs.rmSync(traceDirectory,{recursive:true,force:true});}
+});
+
+test('RUA state allowlist carries pose, clearance and revisit receipt into request text',()=>{
+ const gateway=new RuaAgentGateway({config:{baseUrl:'https://example.com/v1',model:'test',temperature:0}});
+ const raw={simTime:9,step:2,fireMapped:false,workPoseReady:false,survivorCount:0,
+  pose:[1.2,-3.4],headingDeg:270,revisitWarning:'visited-position',
+  viewClearance:{front:{openDepthM:3.2,bestNewFloor:[.62,.8],leadsToVisited:false,leadsToFrontier:true,hiddenTruth:'fire'},
+   right:{openDepthM:20,bestNewFloor:[4,2],leadsToVisited:'yes',leadsToFrontier:false,extra:'secret'},
+   back:{openDepthM:1.5,bestNewFloor:null,leadsToVisited:true,leadsToFrontier:false,private:'x'}},
+  fields:{abnormal:true},outcome:'controlled',extra:'must be dropped'};
+ const clean=gateway.cleanInput({packets:[{sensorId:'fixed-rgb',tick:1,image:'data:image/jpeg;base64,YQ=='},{sensorId:'quad-views',tick:1,image:'data:image/jpeg;base64,YQ=='}],state:raw});
+ assert.deepEqual(clean.state.viewClearance,{front:{openDepthM:3.2,bestNewFloor:[.62,.8],leadsToVisited:false,leadsToFrontier:true},back:{openDepthM:1.5,bestNewFloor:null,leadsToVisited:true,leadsToFrontier:false}});
+ assert.deepEqual(clean.state.pose,[1.2,-3.4]);assert.equal(clean.state.revisitWarning,'visited-position');
+ const request=gateway.buildRequest(clean),summary=request.messages.at(-1).content[0].text;
+ assert.match(summary,/viewClearance/);assert.match(summary,/revisitWarning/);assert.match(summary,/1.2/);
+ assert.doesNotMatch(summary,/hiddenTruth|abnormal|outcome|private|extra/);
+});
+
+test('view clearance ranks reachable floor frontiers and identifies a visited corridor',()=>{
+ const nav=new OnlineDepthMapper({size:140});
+ nav.grid.fill(0);nav.data.blocked.fill(0);nav.rebuild();nav.trail=[[0,0]];
+ const views=new Map();
+ for(const view of ['front','right','back','left']){
+  const pose=viewPose([0,0],0,view),scan=simulateDepthScan({pose,width:80,height:45,depthGeometry:{raycast(o,d){
+   if(d[1]>=-.05)return null;const t=-o[1]/d[1];return t<4.5?{distance:t}:null;
+  }}});
+  views.set(view,{scan});
+ }
+ // Mark sampled points in front as an old corridor; side views remain unexplored.
+ const frontScan=views.get('front').scan;
+ for(let y=20;y<=36;y+=2)for(let x=9;x<=70;x+=3){
+  const hit=scanHit(frontScan,[(x+.5)/80,(y+.5)/45]);
+  if(hit.hit&&Math.abs(hit.position[1])<.08)nav.trail.push([hit.position[0],hit.position[2]]);
+ }
+ nav.facesFrontier=(from,to)=>Math.abs(to[0])<.3;
+ const summary=summarizeViewClearance(views,nav);
+ assert.equal(summary.right.leadsToFrontier,true);
+ assert.equal(summary.front.leadsToVisited,true);
+ assert.ok(summary.right.bestNewFloor||summary.left.bestNewFloor);
+ assert.ok(Object.values(summary).every(v=>Number.isFinite(v.openDepthM)&&typeof v.leadsToVisited==='boolean'));
+ assert.ok(Object.values(summary).some(v=>v.leadsToVisited)&&Object.values(summary).some(v=>!v.leadsToVisited&&v.bestNewFloor));
+});
+
+test('repeated inspect pixel returns explicit feedback and stops repeated no-progress calls',async()=>{
+ const mapper=new OnlineDepthMapper({size:40});
+ mapper.reachableFloor=()=>new Uint8Array(mapper.data.blocked.length).fill(1);
+ mapper.facesFrontier=()=>true;mapper.trail=[];
+ const pose={position:[0,.5,0],target:[0,0,1]},scan={pose,fov:65,width:8,height:8,maxRange:4.5,depth:new Float32Array(64).fill(2)};
+ let n=0,lastFeedback='';
+ const result=await runRuaAgentLoop({episode:{id:'repeat',robot:[0,0],tick:120,time:6,done:false,nav:mapper,integrate(){},proprioception(){return{robot:this.robot};}},
+  alarm:{tick:120,image:'data:image/jpeg;base64,YQ=='},acquire:async()=>({rgb:new Uint8Array(256),thermal:new Uint8Array(256),scan,width:8,height:8}),
+  packPackets:async()=>[{sensorId:'fixed-rgb',tick:120,image:'data:image/jpeg;base64,YQ=='}],
+  decide:async input=>{n++;if(n>1)lastFeedback=input.turns.at(-1).feedback;return {ok:true,action:{thought:'测量',tool:'inspect_3d_point',args:{view:'front',point:[.5,.5]}}};},
+  act:async()=>({reason:'unused'}),notify(){},drawMap(){},stopped:()=>false});
+ assert.equal(result.reason,'repeated-tool-without-progress');assert.equal(result.calls.length,3);
+ assert.equal(result.calls[0].receipt,'inspected');assert.equal(result.calls[1].receipt,'repeat-inspect');
+ assert.match(lastFeedback,/已经测量|已测量/);assert.match(lastFeedback,/leadsToVisited=false/);
 });
 
 test('runRuaAgentLoop supports multi-turn inspect, mark_survivor, navigate, and local handoff recovery',async()=>{

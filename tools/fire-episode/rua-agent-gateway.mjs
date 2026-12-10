@@ -8,6 +8,28 @@ const DATA_IMAGE=/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
 export const RUA_SAFETY_CAP=30;
 
 const validPoint=p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+function publicState(raw={}){
+ const observation={};
+ for(const view of VIEWS){
+  const v=raw?.viewClearance?.[view];
+  if(!v||!Number.isFinite(v.openDepthM)||v.openDepthM<0||v.openDepthM>4.5||
+   !(v.bestNewFloor===null||validPoint(v.bestNewFloor))||
+   typeof v.leadsToVisited!=='boolean'||typeof v.leadsToFrontier!=='boolean')continue;
+  observation[view]={openDepthM:v.openDepthM,bestNewFloor:v.bestNewFloor?.slice()??null,
+   leadsToVisited:v.leadsToVisited,leadsToFrontier:v.leadsToFrontier};
+ }
+ const pose=raw?.pose;
+ return {
+  simTime:Number.isFinite(raw?.simTime)&&raw.simTime>=0?raw.simTime:0,
+  step:Number.isSafeInteger(raw?.step)&&raw.step>=0?raw.step:0,
+  fireMapped:raw?.fireMapped===true,workPoseReady:raw?.workPoseReady===true,
+  survivorCount:Number.isSafeInteger(raw?.survivorCount)&&raw.survivorCount>=0?raw.survivorCount:0,
+  pose:Array.isArray(pose)&&pose.length===2&&pose.every(Number.isFinite)?pose.slice():null,
+  headingDeg:Number.isFinite(raw?.headingDeg)&&raw.headingDeg>=0&&raw.headingDeg<360?raw.headingDeg:null,
+  viewClearance:observation,
+  revisitWarning:['visited-position','repeat-inspect'].includes(raw?.revisitWarning)?raw.revisitWarning:null,
+ };
+}
 
 export function parseRuaToolCall(body){
  const choice=body.choices?.[0];
@@ -59,13 +81,7 @@ export class RuaAgentGateway extends CandidateGateway{
    assistant:typeof t?.assistant==='string'?t.assistant.slice(0,500):'',
    feedback:typeof t?.feedback==='string'?t.feedback.slice(0,500):'',
   })).filter(t=>t.assistant&&t.feedback):[];
-  const state=raw.state&&typeof raw.state==='object'?{
-   simTime:Number(raw.state.simTime)||0,
-   step:Number(raw.state.step)||0,
-   fireMapped:Boolean(raw.state.fireMapped),
-   workPoseReady:Boolean(raw.state.workPoseReady),
-   survivorCount:Number(raw.state.survivorCount)||0,
-  }:{simTime:0,step:0,fireMapped:false,workPoseReady:false,survivorCount:0};
+  const state=publicState(raw.state);
   return {packets,turns,state};
  }
  buildRequest(input){
@@ -74,7 +90,7 @@ export class RuaAgentGateway extends CandidateGateway{
    messages.push({role:'assistant',content:t.assistant});
    messages.push({role:'user',content:t.feedback});
   }
-  const summary=`当前公开状态：t=${input.state.simTime.toFixed(1)}s，第${input.state.step+1}轮，火源已入图=${input.state.fireMapped}，已有可达作业点=${input.state.workPoseReady}，已标记人员=${input.state.survivorCount}。请结合附带的告警图、机载视图和在线探索图（含浅蓝已走轨迹），输出下一步工具调用 JSON。`;
+  const summary='当前公开状态 '+JSON.stringify(publicState(input.state))+'。请结合告警图、机载图和在线地图选择下一步工具。';
   messages.push({
    role:'user',
    content:[
