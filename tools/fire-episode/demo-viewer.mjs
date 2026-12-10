@@ -154,9 +154,14 @@ async function runNavExplorer(){
    stopped:()=>stopRequested,
    notify:notifyText,
    decide:async input=>{
-    const start=performance.now();const response=await fetch(modelApi('rua-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
-    const answer=await response.json();episode.elapse((performance.now()-start)/1000);
-    if(!response.ok)throw Error(answer.error??'RUA service failed');return answer;
+    const start=performance.now(),captureTick=episode.tick;
+    modelRequestCaptureTick=captureTick;modelRequestStartedAt=start;modelRequestInFlight=true;advancing=true;
+    try{
+     const response=await fetch(modelApi('rua-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+     const answer=await response.json();
+     if(episode.tick===captureTick)episode.elapse((performance.now()-start)/1000);
+     if(!response.ok)throw Error(answer.error??'RUA service failed');return answer;
+    }finally{modelRequestInFlight=false;if(!episode.pending)advancing=false;sync();}
    },
    engageLocalSuppression:async()=>{
     modelRun.goalTarget=target;modelRun.commanderDirective='delegate_suppress';
@@ -184,9 +189,14 @@ async function runNavExplorer(){
    maxCalls:8-allCalls.length,initialHistory,
    stopped:()=>stopRequested,notify:notifyText,
    decide:async input=>{
-    const start=performance.now();const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
-    const answer=await response.json();episode.elapse((performance.now()-start)/1000);
-    if(!response.ok)throw Error(answer.error??'navigation service failed');return answer;
+    const start=performance.now(),captureTick=episode.tick;
+    modelRequestCaptureTick=captureTick;modelRequestStartedAt=start;modelRequestInFlight=true;advancing=true;
+    try{
+     const response=await fetch(modelApi('nav-decide'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+     const answer=await response.json();
+     if(episode.tick===captureTick)episode.elapse((performance.now()-start)/1000);
+     if(!response.ok)throw Error(answer.error??'navigation service failed');return answer;
+    }finally{modelRequestInFlight=false;if(!episode.pending)advancing=false;sync();}
    }});
   allCalls.push(...result.calls);lastResult={...result,calls:allCalls};
   modelRun.navigation=lastResult;modelRun.cloudCallCount=allCalls.length;
@@ -394,7 +404,7 @@ function updateGo2Gait(s){
   gaitState={x,z,yaw:targetYaw,phase:0,blend:0,simTime:s.simTime,wallTime:now};
  }
  const simDt=Math.max(0,Math.min(.1,s.simTime-gaitState.simTime));
- const wallDt=scenePaused?0:Math.max(0,Math.min(.033,now-gaitState.wallTime));
+ const wallDt=scenePaused||capturing?0:Math.max(0,Math.min(.033,now-gaitState.wallTime));
  const animDt=wallDt;
  const dist=Math.hypot(x-gaitState.x,z-gaitState.z);
  const dyaw=Math.atan2(Math.sin(targetYaw-gaitState.yaw),Math.cos(targetYaw-gaitState.yaw));
