@@ -33,7 +33,7 @@ import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,revi
 import {createVolume} from './volume.mjs';
 import {createSprayVolume} from './spray-volume.mjs';
 import {createExtinguisherRig} from './extinguisher-rig.mjs';
-import {apartmentTrackingShot,createFireAmbience} from './cinematic-director.mjs';
+import {createFireAmbience} from './cinematic-director.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
 import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
@@ -321,13 +321,36 @@ const anomaly=createStoveAnomaly(app);
 const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
 function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_appliance_tv'))return 'tv';if(n.name==='F_appliance_hob'||n.name.startsWith('STOVE_'))return 'stove';}return 'other';}
 function followPose(){
- const [x,z]=episode.robot,y=robotFloor(),yaw=gaitState.yaw??episode.heading;
- const forward=[Math.cos(yaw),-Math.sin(yaw)];
- const raw=depthGeometry?apartmentTrackingShot(episode.robot,y,forward,depthGeometry,null):
-  {position:[x-1.55*forward[0],y+.85,z-1.55*forward[1]],target:[x+.7*forward[0],y+.45,z+.7*forward[1]]};
- if(!followState){followState={position:[...raw.position],target:[...raw.target]};return raw;}
- const a=.18;
- for(let i=0;i<3;i++){followState.position[i]+=(raw.position[i]-followState.position[i])*a;followState.target[i]+=(raw.target[i]-followState.target[i])*a;}
+ const [x,z]=episode.robot,y=robotFloor(),now=performance.now()/1000;
+ const targetYaw=gaitState.yaw??episode.heading;
+ if(!followState){
+  const dx=Math.cos(targetYaw),dz=-Math.sin(targetYaw);
+  followState={yaw:targetYaw,range:1.55,time:now,position:[x-1.55*dx,y+.82,z-1.55*dz],target:[x+.72*dx,y+.46,z+.72*dz]};
+  return {position:[...followState.position],target:[...followState.target]};
+ }
+ const dt=Math.max(.001,Math.min(.05,now-followState.time));followState.time=now;
+ const dyaw=Math.atan2(Math.sin(targetYaw-followState.yaw),Math.cos(targetYaw-followState.yaw));
+ followState.yaw=Math.atan2(Math.sin(followState.yaw+dyaw*(1-Math.exp(-3.2*dt))),Math.cos(followState.yaw+dyaw*(1-Math.exp(-3.2*dt))));
+ const dx=Math.cos(followState.yaw),dz=-Math.sin(followState.yaw);
+ const focus=[x,y+.48,z],idealBack=1.65,idealHeight=.76;
+ const delta=[-idealBack*dx,idealHeight,-idealBack*dz],length=Math.hypot(...delta);
+ const dir=delta.map(v=>v/length);
+ let safeRange=length;
+ if(depthGeometry){
+  for(const s of [-.14,0,.14]){
+   const hit=depthGeometry.raycast([x-s*dz,focus[1],z+s*dx],dir,{near:.04,far:length+.18});
+   if(hit)safeRange=Math.min(safeRange,Math.max(.45,hit.distance-.18));
+  }
+ }
+ const rangeRate=safeRange<followState.range?10:2.4;
+ followState.range+=(safeRange-followState.range)*(1-Math.exp(-rangeRate*dt));
+ const desiredPos=focus.map((v,i)=>v+followState.range*dir[i]);
+ const desiredTarget=[x+.72*dx,y+.46,z+.72*dz];
+ const posAlpha=1-Math.exp(-6.5*dt),tgtAlpha=1-Math.exp(-9*dt);
+ for(let i=0;i<3;i++){
+  followState.position[i]+=(desiredPos[i]-followState.position[i])*posAlpha;
+  followState.target[i]+=(desiredTarget[i]-followState.target[i])*tgtAlpha;
+ }
  return {position:[...followState.position],target:[...followState.target]};
 }
 function poseFor(kind){
