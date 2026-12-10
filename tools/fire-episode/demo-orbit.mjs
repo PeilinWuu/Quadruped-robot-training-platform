@@ -6,6 +6,13 @@ export class DemoOrbit {
   zoom(delta){this.distance=Math.max(.35,Math.min(20,this.distance*Math.exp(Math.max(-200,Math.min(200,delta))*.002)));}
   pan(dx,dy){const scale=this.distance*.0015;this.target[0]-=Math.cos(this.yaw)*dx*scale;this.target[2]+=Math.sin(this.yaw)*dx*scale;this.target[1]+=dy*scale;}
   focus(position){this.target=[...position];}
+  setPose(position,target){
+    this.target=[...target];
+    const dx=position[0]-target[0],dy=position[1]-target[1],dz=position[2]-target[2];
+    this.distance=Math.max(.35,Math.hypot(dx,dy,dz));
+    this.pitch=Math.max(-1.4,Math.min(1.4,Math.asin(Math.max(-1,Math.min(1,dy/this.distance)))));
+    this.yaw=Math.atan2(dx,dz);
+  }
   pose(){const c=Math.cos(this.pitch);return {position:[this.target[0]+Math.sin(this.yaw)*c*this.distance,this.target[1]+Math.sin(this.pitch)*this.distance,this.target[2]+Math.cos(this.yaw)*c*this.distance],target:[...this.target]};}
 }
 export function attachOrbit(canvas,orbit,onChange=()=>{}) {

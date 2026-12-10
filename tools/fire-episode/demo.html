@@ -70,19 +70,26 @@
     <div class="card-title"><strong>3D 实时场景</strong><span class="chip">自由展示视角 · 不进入模型</span></div>
     <div class="card-tools">
      <label class="inline-toggle"><input type="checkbox" id="show-candidates" checked><span>显示候选点与路径</span></label>
-     <button id="cinematic-toggle">电影运镜：关</button>
-     <button id="orbit-reset">恢复视角</button>
-     <button id="orbit-robot">跟随机器狗</button>
+     <button id="orbit-reset">恢复火场视角</button>
+     <button id="orbit-robot">定位机器狗</button>
      <button id="pause-scene">暂停仿真</button>
     </div>
    </div>
    <div class="spectator-stage">
-    <canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="3D 自由展示画面"></canvas>
+    <div class="dual-stage">
+     <div class="stage-pane">
+      <span class="pane-tag">火场视角 · 可自由拖动</span>
+      <canvas id="live-spectator" width="960" height="540" tabindex="0" aria-label="火场自由观察画面"></canvas>
+     </div>
+     <div class="stage-pane">
+      <span class="pane-tag pane-tag-follow">机器狗跟拍 · 实时跟随</span>
+      <canvas id="live-follow" width="960" height="540" aria-label="机器狗实时跟拍画面"></canvas>
+     </div>
+    </div>
     <div id="showcase-hud" class="showcase-hud" hidden>
      <div class="hud-top">
       <div class="hud-status-group">
        <span class="hud-pill hud-phase" id="hud-phase">就绪 · 等待启动</span>
-       <span class="hud-pill hud-shot" id="hud-shot">CAM · 全景建立</span>
        <span class="hud-pill hud-mono" id="hud-time">t = 0.00 s</span>
        <span class="hud-pill hud-mono" id="hud-resource">资源 18.0</span>
       </div>
@@ -93,7 +100,7 @@
         <option value="DEMO01">DEMO01 · 客厅沙发起火直击</option>
        </select>
        <button class="hud-btn hud-btn-primary" id="hud-run">▶ 运行演示</button>
-       <button class="hud-btn" id="hud-cinematic">🎬 运镜：开</button>
+       <button class="hud-btn" id="hud-reset-view">重置视角</button>
        <button class="hud-btn" id="hud-reset">重置</button>
       </div>
      </div>

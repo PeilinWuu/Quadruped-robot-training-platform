@@ -1,5 +1,5 @@
 import {createApartmentPresentation} from './nav02-render.mjs';
-import {groundHeight,modernCamera} from './nav02-state.mjs';
+import {groundHeight} from './nav02-state.mjs';
 import {createNavEpisode,replayNav} from './nav-episode.mjs';
 import {simulateDepthScan,viewPose} from './online-mapper.mjs';
 import {exploreFromAlarm} from './nav-explorer.mjs';
@@ -33,7 +33,7 @@ import {executeCandidatePlan,delegateHandoffAction,publicThermalNeedsRepeat,revi
 import {createVolume} from './volume.mjs';
 import {createSprayVolume} from './spray-volume.mjs';
 import {createExtinguisherRig} from './extinguisher-rig.mjs';
-import {apartmentTrackingShot,createFireAmbience,CinematicDirector} from './cinematic-director.mjs';
+import {apartmentTrackingShot,createFireAmbience} from './cinematic-director.mjs';
 import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
 import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
@@ -210,24 +210,22 @@ async function runNavExplorer(){
 }
 const visualRgbReferences=new Map();
 const orbit=new DemoOrbit();let scenePaused=false,scriptActive=false,scriptStop=false,serviceAvailable=false,exportUrl=null;
-const director=new CinematicDirector();director.enabled=showcaseMode;
-let directorLastNow=performance.now()/1000;
-function syncCinematicButtons(){
- if($('cinematic-toggle'))$('cinematic-toggle').textContent=director.enabled?'电影运镜：开':'电影运镜：关';
- if($('hud-cinematic'))$('hud-cinematic').textContent=director.enabled?'🎬 运镜：开':'🎬 运镜：关';
-}
-attachOrbit($('live-spectator'),orbit,()=>{if(director.enabled){director.enabled=false;syncCinematicButtons();}});
+let followState=null;
+attachOrbit($('live-spectator'),orbit);
 function resetShowcaseOrbit(){
- orbit.reset(episode?.kitchen);
- if(episode?.ood?.scene==='living-room-showcase'){
-  orbit.target=[5.35,.68,-2.55];orbit.yaw=2.02;orbit.pitch=.54;orbit.distance=1.98;
+ followState=null;
+ if(modern){
+  orbit.setPose([-1.04444444,1.98,2.1625],[-3.75025654,.35,2.93220177]);
+  return;
  }
- director.reset({isNav:navScene});
- syncCinematicButtons();
+ if(episode?.ood?.scene==='living-room-showcase'){
+  orbit.setPose([5.2,2.15,-4.0],[5.15,.65,-2.15]);
+  return;
+ }
+ orbit.reset(episode?.kitchen);
 }
-if($('cinematic-toggle'))$('cinematic-toggle').onclick=()=>{director.enabled=!director.enabled;if(director.enabled)director.initialized=false;syncCinematicButtons();};
-if($('hud-cinematic'))$('hud-cinematic').onclick=()=>{director.enabled=!director.enabled;if(director.enabled)director.initialized=false;syncCinematicButtons();};
 if($('hud-run'))$('hud-run').onclick=()=>$('model-run').click();
+if($('hud-reset-view'))$('hud-reset-view').onclick=resetShowcaseOrbit;
 if($('hud-reset'))$('hud-reset').onclick=()=>$('reset').click();
 if($('hud-scene')){
  $('hud-scene').value=navScene?navId:'DEMO01';
@@ -257,7 +255,8 @@ let localReviewPackets=new Map();
 let policyKind='manual',modelRun=null,taskRuntime=null,cancelRequested=false,localFeatureSequence=[],rgbSentinel=null;
 let modelActive=false,pauseRequested=false,stopRequested=false,stepPermit=false,wakeModel=null,operatorWaiting=false;
 let modelRequestInFlight=false,modelRequestCaptureTick=null,modelRequestStartedAt=0;
-const liveViews=['spectator','fixed','spectator','robot','spectator','thermal'],liveContexts=Object.fromEntries([...new Set(liveViews)].map(v=>[v,$('live-'+v).getContext('2d')]));
+const showcaseViews=['spectator','follow'];
+const liveViews=['spectator','follow','fixed','spectator','follow','robot','spectator','follow','thermal'],liveContexts=Object.fromEntries([...new Set(liveViews)].map(v=>[v,$('live-'+v).getContext('2d')]));
 let liveIndex=0;
 window.addEventListener('error',e=>{runtimeErrors.push(String(e.message));$('error').textContent=runtimeErrors.join('\n');});
 const rawVertex=`attribute vec3 aPosition;uniform mat4 matrix_model;uniform mat4 matrix_viewProjection;void main(){gl_Position=matrix_viewProjection*matrix_model*vec4(aPosition,1.);}`;
@@ -321,8 +320,19 @@ const fireAmbience=createFireAmbience(app);
 const anomaly=createStoveAnomaly(app);
 const screen=new pc.Entity('Temporary overhead occluder');const screenMaterial=new pc.StandardMaterial();screenMaterial.diffuse=new pc.Color(.28,.31,.34);screenMaterial.update();screen.addComponent('render',{type:'box',material:screenMaterial});screen.setPosition(5.50,1.52,-4.03);screen.setLocalScale(.12,1.65,.85);screen.enabled=false;app.root.addChild(screen);
 function tag(node){for(let n=node;n;n=n.parent){if(n.name.startsWith('F_appliance_tv'))return 'tv';if(n.name==='F_appliance_hob'||n.name.startsWith('STOVE_'))return 'stove';}return 'other';}
+function followPose(){
+ const [x,z]=episode.robot,y=robotFloor(),yaw=gaitState.yaw??episode.heading;
+ const forward=[Math.cos(yaw),-Math.sin(yaw)];
+ const raw=depthGeometry?apartmentTrackingShot(episode.robot,y,forward,depthGeometry,null):
+  {position:[x-1.55*forward[0],y+.85,z-1.55*forward[1]],target:[x+.7*forward[0],y+.45,z+.7*forward[1]]};
+ if(!followState){followState={position:[...raw.position],target:[...raw.target]};return raw;}
+ const a=.18;
+ for(let i=0;i<3;i++){followState.position[i]+=(raw.position[i]-followState.position[i])*a;followState.target[i]+=(raw.target[i]-followState.target[i])*a;}
+ return {position:[...followState.position],target:[...followState.target]};
+}
 function poseFor(kind){
- if(kind==='spectator')return modern&&director.enabled?modernCamera(episode,robotFloor(),depthGeometry,apartmentTrackingShot):director.enabled?director.pose():orbit.pose();
+ if(kind==='spectator')return orbit.pose();
+ if(kind==='follow')return followPose();
  if(kind==='fixed'&&modern)return {position:[-1.04444444,1.98,2.1625],target:[-3.75025654,.21720629,2.93220177]};
  const kitchen=episode.kitchen;
  if(kind==='fixed')return episode.ood?.scene==='living-room-showcase'?{position:[5.2,2.25,-4.0],target:[5.0,.8,-2.1]}:
@@ -332,17 +342,18 @@ function poseFor(kind){
  const [x,z]=episode.robot;if(isVisual())return {position:[x,.50+robotFloor(),z],target:episode.lookAt};if(episode instanceof CandidateEpisode)return {position:[x,.50+robotFloor(),z],target:episode.geometry.targets[episode.cameraTarget].position};return {position:[x,.50+robotFloor(),z],target:kitchen?[9.11,1,-6.8]:[4.25,1.35,-4.43]};
 }
 function setView(kind,pass='rgb'){
+ const isDisplay=kind==='spectator'||kind==='follow';
  if(modern){
-  const width=kind==='spectator'?1280:960;
+  const width=isDisplay?1280:960;
   if(app.graphicsDevice.width!==width)app.setCanvasResolution(pc.RESOLUTION_FIXED,width,width*9/16);
  }
  candidateRoot.enabled=kind==='spectator'&&$('show-candidates').checked;
- displayPass=pass;const p=poseFor(kind),activeCamera=kind==='spectator'?spectatorCamera:camera;camera.enabled=kind!=='spectator';spectatorCamera.enabled=kind==='spectator';activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
- rig.robotRoot.enabled=(kind==='fixed'||kind==='spectator')&&pass==='rgb';
- extinguisher?.setVisible((kind==='fixed'||kind==='spectator')&&pass==='rgb');
- presentation?.setVisible(kind,pass);
- fireAmbience.setVisible(kind==='spectator'&&pass==='rgb');
- volume?.setSpectatorPass?.(kind==='spectator'&&pass==='rgb');
+ displayPass=pass;const p=poseFor(kind),activeCamera=isDisplay?spectatorCamera:camera;camera.enabled=!isDisplay;spectatorCamera.enabled=isDisplay;activeCamera.setPosition(...p.position);activeCamera.lookAt(...p.target);activeCamera.camera.clearColor=pass==='rgb'?new pc.Color(.11,.14,.18):new pc.Color(0,0,0);
+ rig.robotRoot.enabled=(kind==='fixed'||isDisplay)&&pass==='rgb';
+ extinguisher?.setVisible((kind==='fixed'||isDisplay)&&pass==='rgb');
+ presentation?.setVisible(isDisplay?'spectator':kind,pass);
+ fireAmbience.setVisible(isDisplay&&pass==='rgb');
+ volume?.setSpectatorPass?.(isDisplay&&pass==='rgb');
  for(const row of materialRows)row.instance.material=pass==='rgb'?row.original:
   (row.sofa&&episode.ood?.scene==='living-room-showcase'||row.apartmentCushion)?(pass==='mask'?sofaMask:sofaThermal):
   pass==='mask'?masks[row.tag]:thermalMaterials[row.tag]??cold;
@@ -396,8 +407,6 @@ function sync(){
  presentation?.update(activeField,s.simTime);
  volume.update(activeField);for(const g of gas)g.update(s.simTime,{level:f.burner,spread:1});anomaly.update(s.simTime,f.stoveFlame);
  fireAmbience.update({apartment:modern,enabled:modern||episode?.ood?.scene==='living-room-showcase',anchor:episode?.ood?.sourcePosition,flame:activeField.flame??0,smoke:activeField.smoke??0,simTime:s.simTime});
- const nowSec=performance.now()/1000,dirDt=Math.min(.1,Math.max(.001,nowSec-directorLastNow));directorLastNow=nowSec;
- if(director.enabled)director.update(dirDt,{simTime:s.simTime,robot:s.robot,heading:gaitState.yaw??s.heading,pendingType:s.pending?.type??null,done:s.done,fireAnchor:episode?.ood?.sourcePosition,isNav:navScene,flame:activeField.flame??0});
  screen.enabled=s.simTime<episode.config.occlusionUntil;
  const pixelsNode=room.findByName('F_appliance_tv_pixels');if(pixelsNode)pixelsNode.enabled=episode.kitchen||s.simTime<44/24;
  for(const [key,heat] of Object.entries({tv:f.heat,stove:f.stoveHeat,table:f.targetHeat?.table??f.targetHeat?.visual_target_1??0})){
@@ -413,10 +422,8 @@ function sync(){
  if(!capturing)setView(view==='thermal'?'robot':view,view==='thermal'?'thermal':'rgb');else{volume.entity.enabled=displayPass==='rgb'&&volume.entity.enabled;anomaly.entity.enabled=displayPass==='rgb'&&anomaly.entity.enabled;gas.forEach(g=>{g.entity.enabled=displayPass==='rgb'&&g.entity.enabled;});}
  $('time').textContent=`t = ${s.simTime.toFixed(2)} s · tick ${s.tick}`;$('resource').textContent=`资源 ${s.resources.toFixed(1)}`;$('pose').textContent=`(${s.robot.map(v=>v.toFixed(2)).join(', ')}) m`;$('phase').textContent=s.done?s.outcome.conclusion:s.pending?.type??'等待观察';
  if(showcaseMode){
-  const shotLabels={establishing:'CAM · 全景建立',ignition:'CAM · 起火特写',chase:'CAM · 跨房间跟拍','hero-suppress':'CAM · 45° 英雄机位',clearance:'CAM · 复核收尾'};
   const phaseLabel=s.done?(s.outcome?.success?'✅ 火情受控 · 复核通过':'⚠️ 回合结束'):s.pending?.type==='suppress'?'💨 连续喷射压制火情':s.pending?.type==='moveTo'||s.pending?.type==='nav-checkpoint'?'🐕 跨房间奔赴火场':modelRequestInFlight?'🧠 MLLM 语义决策中':(activeField.flame>.1?'🔥 固定监控哨兵监测':'🛡️ 待机巡检');
   if($('hud-phase'))$('hud-phase').textContent=phaseLabel;
-  if($('hud-shot'))$('hud-shot').textContent=director.enabled?(shotLabels[director.shot]??'CAM · 自动运镜'):'CAM · 自由环视';
   if($('hud-time'))$('hud-time').textContent=`t = ${s.simTime.toFixed(2)} s`;
   if($('hud-resource'))$('hud-resource').textContent=`资源 ${s.resources.toFixed(1)}`;
   if($('hud-pip'))$('hud-pip').hidden=!navScene;
@@ -435,19 +442,22 @@ app.on('update',dt=>{
 });app.start();
 app.on('frameend',()=>{
  if(!loaded||capturing)return;
- const available=view==='spectator'||episode.sensorAvailable(view==='thermal'?'robot-thermal':view==='fixed'?'fixed-rgb':'robot-rgb'),context=liveContexts[view];
+ const isDisplay=view==='spectator'||view==='follow';
+ const available=isDisplay||episode.sensorAvailable(view==='thermal'?'robot-thermal':view==='fixed'?'fixed-rgb':'robot-rgb'),context=liveContexts[view];
  if(available){context.drawImage(canvas,0,0,context.canvas.width,context.canvas.height);if(view==='spectator'&&candidateRoot.enabled)drawCandidateLabels(context);}else{context.fillStyle='#080d15';context.fillRect(0,0,960,540);context.fillStyle='#b5c5d6';context.font='24px sans-serif';context.fillText('传感器缺帧 · 无当前图像',300,270);}
- if(modern&&modelRun&&view==='spectator'&&spectatorCamera.enabled){
+ if(modern&&modelRun&&isDisplay&&spectatorCamera.enabled){
   let key;
   const distance=Math.hypot(...episode.robot.map((n,i)=>n-episode.startPosition[i]));
-  if(episode.done&&episode.outcome?.conclusion==='controlled')key='after_char';
-  else if(episode.pending?.type==='suppress'&&episode.pending.used>.3)key='suppress_hero';
-  else if(episode.pending?.type==='moveTo'&&distance>5&&!episode.visualTargetRegistration)key='corridor_nav';
-  else if(episode.time>=16&&!episode.pending&&!episode.done&&!episode.visualTargetRegistration)key='fire_spread';
+  if(view==='spectator'&&episode.done&&episode.outcome?.conclusion==='controlled')key='after_char';
+  else if(view==='spectator'&&episode.pending?.type==='suppress'&&episode.pending.used>.3)key='suppress_hero';
+  else if(view==='follow'&&episode.pending?.type==='moveTo'&&distance>5&&!episode.visualTargetRegistration)key='corridor_nav';
+  else if(view==='spectator'&&episode.time>=16&&!episode.pending&&!episode.done&&!episode.visualTargetRegistration)key='fire_spread';
   if(key&&!apartmentStills[key])apartmentStills[key]={tick:episode.tick,image:canvas.toDataURL('image/png')};
  }
- $('live-'+view+'-caption').textContent=`${available?'实时预览':'传感器缺帧'} · t=${episode.time.toFixed(2)} s · tick ${episode.tick}${view==='thermal'?' · 相对表面热状态':''}`;
- view=showcaseMode?'spectator':liveViews[++liveIndex%liveViews.length];
+ const caption=$('live-'+view+'-caption');
+ if(caption)caption.textContent=`${available?'实时预览':'传感器缺帧'} · t=${episode.time.toFixed(2)} s · tick ${episode.tick}${view==='thermal'?' · 相对表面热状态':''}`;
+ const activeViews=showcaseMode?showcaseViews:liveViews;
+ view=activeViews[++liveIndex%activeViews.length];
 });
 const frame=()=>new Promise(resolve=>app.once('frameend',resolve));
 async function settle(){await frame();await frame();}
