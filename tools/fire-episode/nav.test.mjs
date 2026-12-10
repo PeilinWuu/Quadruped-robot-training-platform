@@ -7,6 +7,38 @@ import {exploreFromAlarm} from './nav-explorer.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {floorHit,snapFloorPixel,viewPose} from './online-mapper.mjs';
+import {groundHeight,apartmentPass,surfacePlayback} from './nav02-state.mjs';
+
+test('NAV02 accepts the bedroom floor and starts with only a footprint on its online map',()=>{
+ const e=createNavEpisode('modern-floor','NAV02'),range=e.nav.floorRange;
+ assert.equal(e.config.duration,180);
+ assert.equal(e.config.speed,.65);
+ assert.ok(e.nav.grid.filter(v=>v===UNKNOWN).length>e.nav.grid.length*.99);
+ assert.ok(floorHit(-.083,range)&&floorHit(0,range));
+ assert.ok(!floorHit(-.15,range)&&!floorHit(.09,range));
+ const sensor={raycast:()=>({distance:.203})},y=groundHeight(sensor,e.robot);
+ const pose=viewPose(e.robot,0,'front',y);
+ assert.ok(Math.abs(pose.position[1]-.417)<1e-8);
+ const floor={raycast:(o,d)=>d[1]<0?{distance:Math.min(4.5,(-.083-o[1])/d[1])}:null};
+ const scan=simulateDepthScan({pose,width:8,height:5,depthGeometry:floor});
+ scan.floorRange=range;
+ assert.ok(Math.abs(snapFloorPixel(scan,[.5,.9]).position[1]+.083)<1e-6);
+ e.integrate(scan);e.command({type:'nav-turn',degrees:90});e.command({type:'report',conclusion:'unresolved'});
+ assert.deepEqual(replayNav(e.export()).state(),e.state());
+});
+
+test('NAV02 char frame persists after extinguishment while embers cool, isolated to spectator RGB',()=>{
+ const e=createNavEpisode('modern-cooling','NAV02'),meta={frames:180,fps:12};
+ e.tick=200;e.extinguishedAt=e.time;
+ const first=surfacePlayback(e.sourceFields(),meta);
+ e.tick+=120;
+ const cooled=surfacePlayback(e.sourceFields(),meta);
+ assert.ok(first.frame>0&&first.frame===cooled.frame&&first.glow>cooled.glow);
+ assert.equal(apartmentPass('spectator','rgb'),true);
+ for(const kind of ['fixed','robot','spectator'])for(const pass of ['thermal','mask'])assert.equal(apartmentPass(kind,pass),false);
+ for(const kind of ['fixed','robot'])assert.equal(apartmentPass(kind,'rgb'),false);
+});
 
 test('empty map blocks unknown cells; onboard ranges open a doorway and inflate its jambs',()=>{
  const mapper=new OnlineDepthMapper({size:240});

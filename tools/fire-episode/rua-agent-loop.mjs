@@ -1,4 +1,4 @@
-import {inspectPixel,scanHit,snapFloorPixel,VIEWS} from './online-mapper.mjs';
+import {floorHit,inspectPixel,scanHit,snapFloorPixel,VIEWS} from './online-mapper.mjs';
 
 export function summarizeViewClearance(views,nav){
  const out={};
@@ -18,7 +18,7 @@ export function summarizeViewClearance(views,nav){
     if(!(d>0&&d<maxRange))continue;
     const uv=[(x+.5)/width,(y+.5)/height],h=scanHit(f.scan,uv);
     const to=[h.position[0],h.position[2]],distance=Math.hypot(to[0]-from[0],to[1]-from[1]);
-    if(!h.hit||Math.abs(h.position[1])>.08||!reachable[nav.index(to)])continue;
+    if(!h.hit||!floorHit(h.position[1],f.scan.floorRange)||!reachable[nav.index(to)])continue;
     floorCount++;
     if(nav.trail.some(p=>Math.hypot(p[0]-to[0],p[1]-to[1])<.60)){seenCount++;continue;}
     if(distance<.60)continue;
@@ -179,7 +179,7 @@ export async function runRuaAgentLoop({
    if(!hit.hit){
     record.receipt='depth-out-of-range';
     feedback=`所选点超出 4.5m 深度量程，请选更近的可见地板。`;
-   }else if(Math.abs(hit.position[1])>.08){
+   }else if(!floorHit(hit.position[1],f.scan.floorRange)){
     record.receipt='not-floor';
     feedback=`所选点及其邻域均为障碍物（高度 ${hit.position[1].toFixed(2)}m），请选地面空白处。`;
    }else{

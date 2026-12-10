@@ -12,11 +12,12 @@ export class Episode {
   for(const k of ['effectiveness','decisionLatency','occlusionUntil'])if(!Number.isFinite(this.config[k])||this.config[k]<0)throw Error('invalid '+k);
   const drop=this.config.thermalDropout;if(drop&&(!Array.isArray(drop)||drop.length!==2||!drop.every(Number.isFinite)||drop[0]<0||drop[1]<=drop[0]))throw Error('invalid dropout');
   this.seed=seed>>>0;this.id=String(runId);this.tick=0;this.remainder=0;this.pending=null;this.done=false;this.outcome=null;this.resources=this.config.resource;
-  this.robot=copy(WAYPOINTS[this.kitchen?'kitchen':'start']);if(!this.nav.free(this.robot))throw Error('blocked start');
+  this.robot=copy(this.startPosition);if(!this.nav.free(this.robot))throw Error('blocked start');
   this.heading=this.kitchen?0:Math.atan2(-(-4.43-this.robot[1]),4.25-this.robot[0]);
   this.dose=0;this.extinguishedAt=null;this.reignited=false;this.lastResult=null;this.commands=[];this.events=[];this.observations=[];this.misappliedResource=0;
   this.event('reset',{config:this.config,seed:this.seed});return this.state();
  }
+ get startPosition(){return WAYPOINTS[this.kitchen?'kitchen':'start'];}
  get kitchen(){return this.config.scenario.startsWith('stove');}
  get abnormal(){return ['tv','stove-abnormal'].includes(this.config.scenario);}
  get target(){return this.kitchen?'stove':'tv';}

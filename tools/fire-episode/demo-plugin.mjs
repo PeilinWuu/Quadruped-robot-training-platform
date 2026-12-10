@@ -28,6 +28,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
   'policy-training/gc-features.mjs','policy-training/gc-schema.json');
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
 sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt','nav-commander-compact-prompt.txt','cinematic-director.mjs','rua-agent-gateway.mjs','rua-agent-loop.mjs','rua-agent-prompt.txt');
+sourceNames.push('nav02-render.mjs','nav02-state.mjs');
 sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
 let depthGeometryCache;
 function loadDepthGeometry(){
@@ -52,6 +53,11 @@ function assets(){
       if(path.basename(name)!==name||! /^(metadata\.json|frame_\d{3}\.bin)$/.test(name))throw Error('unsafe showcase asset');
       map.set('/fire-showcase-data/'+kind+'/'+name,path.join(directory,name));
     }
+  }
+  const apartment=path.join(root,'outputs/fire_demo_showcase/scenes/modern_apartment');
+  for(const name of ['modern_apartment_render.glb','depth.bin','depth.json','surface/metadata.json','surface/char-ember.bin','fire_volume/metadata.json',
+   ...Array.from({length:180},(_,i)=>'fire_volume/frame_'+String(i).padStart(3,'0')+'.bin')]){
+   map.set('/nav02-assets/'+name,path.join(apartment,name));
   }
   return map;
 }
@@ -118,7 +124,8 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       const localRun=Boolean(run&&comparison?.localRuns?.includes(run));
       const hybridRun=Boolean(run&&comparison?.hybridRuns?.includes(run));
       const commanderRun=Boolean(run&&comparison?.policyByRun?.[run]==='MLLM_GC');
-      const nav01=caseId==='NAV01';
+      const nav01=['NAV01','NAV02'].includes(caseId);
+      const navArchive=caseId==='NAV02'?'scenes/modern_apartment':'nav01';
       const legacyEndpoint=['model-inspect','model-decide','model-info','commander-decide','save-run','policy-training-save','policy-training-plan','policy-training-status'].includes(pathname.split('/').at(-1));
       if(!nav01&&(run||legacyEndpoint||OOD_CASES.includes(caseId)))loadLegacyMap();
       const runGateway=comparison&&run&&!localRun&&!commanderRun?comparisonGateway(run):null;
@@ -172,13 +179,13 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
       }
       if(pathname==='/fire-demo-api/nav-decide'){
         if(!nav01||offline||comparison)throw Error('navigation commander unavailable');
-        if(!navigationGateways.has(preset))navigationGateways.set(preset,new NavCommanderGateway({config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(root,'outputs/fire_demo_showcase/nav01/calls')}));
+        if(!navigationGateways.has(preset))navigationGateways.set(preset,new NavCommanderGateway({config:{...activeConfig,maxCallsPerServerSession:90},traceDirectory:path.join(root,'outputs/fire_demo_showcase',navArchive,'calls')}));
         return send(await navigationGateways.get(preset).decide(body));
       }
       if(pathname==='/fire-demo-api/rua-decide'){
         if(!nav01||offline||comparison)throw Error('RUA agent unavailable');
-        if(!ruaGateways.has(preset))ruaGateways.set(preset,new RuaAgentGateway({config:{...activeConfig,maxCallsPerServerSession:180},traceDirectory:path.join(root,'outputs/fire_demo_showcase/nav01/calls')}));
-        return send(await ruaGateways.get(preset).decide(body));
+        if(!ruaGateways.has(navArchive+preset))ruaGateways.set(navArchive+preset,new RuaAgentGateway({config:{...activeConfig,maxCallsPerServerSession:180},traceDirectory:path.join(root,'outputs/fire_demo_showcase',navArchive,'calls')}));
+        return send(await ruaGateways.get(navArchive+preset).decide(body));
       }
       if(pathname==='/fire-demo-api/commander-decide'){
         if(offline||comparison&&(!commanderRun||!comparison.real))throw Error('commander calls disabled');
@@ -244,7 +251,7 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
         if(comparison&&((!runGateway&&!localRun&&!commanderRun)||body.modelRun?.comparisonRun!==run||
           savedExperimentGroup!==expectedPolicy&&!cloudPolicyRecord))throw Error('comparison save mismatch');
         if(localRun&&(body.modelRun?.cloudCallCount!==0||body.modelRun?.calls.some(c=>!c.local&&!c.error||c.local?.upgraded)))throw Error('unexpected remote inference in local comparison');
-        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(nav01?path.join(root,'outputs/fire_demo_showcase/nav01/runs'):caseId==='DEMO01'?path.join(root,'outputs/fire_demo_showcase/runs'):path.join(out,ood?'stage3b_ood/interactive-runs':'runs'),new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
+        const runDir=runGateway||localRun||commanderRun?path.join(comparison.directory,'runs',run):path.join(nav01?path.join(root,'outputs/fire_demo_showcase',navArchive,'runs'):caseId==='DEMO01'?path.join(root,'outputs/fire_demo_showcase/runs'):path.join(out,ood?'stage3b_ood/interactive-runs':'runs'),new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
         fs.mkdirSync(runDir,{recursive:!runGateway&&!localRun&&!commanderRun});fs.mkdirSync(path.join(runDir,'source'),{recursive:true});
         body.implementation={};for(const name of sourceNames){const bytes=fs.readFileSync(path.join(dir,name)),target=path.join(runDir,'source',name);body.implementation[name]=hash(bytes);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);}
         for(let i=0;i<body.observations.length;i++){
@@ -253,6 +260,16 @@ export function demoMiddleware({gateway:providedGateway,candidateGateway:provide
           const bytes=Buffer.from(p.image.slice(22),'base64'),file=`sensor-${String(i).padStart(3,'0')}.png`;fs.writeFileSync(path.join(runDir,file),bytes);p.image={file,sha256:hash(bytes),bytes:bytes.length};
         }
         body.scope='Interactive application demo; separate from frozen V2 benchmark. Spectator images never enter policy input.';
+        if(caseId==='NAV02'&&body.presentation){
+          for(const key of ['fire_spread','corridor_nav','suppress_hero','after_char']){
+            const still=body.presentation.stills?.[key];
+            if(!still)continue;
+            if(!Number.isInteger(still.tick)||typeof still.image!=='string'||!still.image.startsWith('data:image/png;base64,'))throw Error('invalid spectator still');
+            const file='nav02_'+key+'.png',bytes=Buffer.from(still.image.slice(22),'base64');
+            fs.writeFileSync(path.join(runDir,file),bytes);
+            body.presentation.stills[key]={tick:still.tick,file,sha256:hash(bytes)};
+          }
+        }
         fs.writeFileSync(path.join(runDir,'episode.json'),JSON.stringify(body,null,2));return send({path:runDir,observations:body.observations.length});
       }
       res.writeHead(404);res.end();

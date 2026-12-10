@@ -5,7 +5,7 @@ const fragment=`precision highp float;
 #include "screenDepthPS"
 varying vec3 vWorld;uniform vec3 view_position;uniform vec3 uLower;uniform vec3 uUpper;uniform vec3 uGrid;uniform vec3 uScales;
 uniform sampler2D uA;uniform sampler2D uB;uniform sampler2D uRamp;uniform vec2 uResolution;uniform vec2 uColorRange;
-uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;uniform vec3 uSmokeColor;uniform float uShowcase;uniform float uSpectator;
+uniform float uModern;uniform float uMix;uniform float uSmoke;uniform float uFlame;uniform float uDensity;uniform float uIntensity;uniform vec3 uSmokeColor;uniform float uShowcase;uniform float uSpectator;
 vec4 sampleField(sampler2D tex,vec3 uv){
  vec3 p=clamp(uv*uGrid-.5,vec3(0.),uGrid-1.),b=floor(p),f=fract(p);vec4 value=vec4(0.);
  for(int z=0;z<2;z++)for(int y=0;y<2;y++)for(int x=0;x<2;x++){
@@ -28,8 +28,9 @@ void main(){
   float density=s.r*uSmoke*uDensity,flame=s.g*uFlame;
   vec3 color=texture2D(uRamp,vec2(clamp((s.b-uColorRange.x)/(uColorRange.y-uColorRange.x),0.,1.),.5)).rgb;
   if(uShowcase>.5&&uSpectator>.5){
+   if(uModern>.5){float footprint=clamp(length(fwidth(uv)*uGrid),0.,1.);flame=mix(flame,smoothstep(0.,1.,flame),.05*footprint);}
    float core=pow(clamp(flame*1.35,0.,1.),2.0);
-   vec3 fireCol=mix(color,vec3(1.,.94,.72),core*.55);
+   vec3 fireCol=uModern>.5?color:mix(color,vec3(1.,.94,.72),core*.55);
    L+=T*fireCol*flame*uIntensity*1.32*ds;
    float fireGlow=uFlame*exp(-max(0.,uv.y-.10)*3.8)*density;
    vec3 soot=mix(vec3(.07,.08,.10),uSmokeColor,.35+.65*s.a);
@@ -54,22 +55,41 @@ void main(){
   gl_FragColor=vec4(uSmokeColor*(1.-T)+display,1.-T);
  }
 }`;
+// Compact uniform runs on large apartment frames. Expand only the two GPU-bound frames.
+function packFrame(bytes){
+ const v=new Uint32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/4),out=new Uint32Array(v.length+Math.ceil(v.length/8)+8);
+ let src=0,dst=0,raw=0;
+ const flush=(end)=>{if(end>raw){out[dst++]=end-raw;out.set(v.subarray(raw,end),dst);dst+=end-raw;}};
+ while(src<v.length){
+  let end=src+1;while(end<v.length&&v[end]===v[src])end++;
+  if(end-src>=6){flush(src);out[dst++]=(end-src)|0x80000000;out[dst++]=v[src];raw=end;}
+  src=end;
+ }
+ flush(src);return out.slice(0,dst);
+}
+function unpackFrame(runs,bytes){
+ const dst=new Uint32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/4);
+ for(let i=0,j=0;i<runs.length;){const key=runs[i++],n=key&0x7fffffff;
+  if(key>>>31)dst.fill(runs[i++],j,j+n);else{dst.set(runs.subarray(i,i+n),j);i+=n;}j+=n;
+ }
+}
 export async function createVolume(app,base,progress=()=>{}){
  const meta=await fetch(base+'/metadata.json').then(r=>r.json()),[w,h,d]=meta.dimensions;
  if(h*d>app.graphicsDevice.maxTextureSize)throw Error('volume atlas too large');
+ const modern=meta.renderProfile==='nav02-fire-v1';
  const frames=[];
  for(const frame of meta.frames){
   const r=await fetch(base+'/'+frame.file);if(!r.ok)throw Error('missing '+frame.file);
   const b=await r.arrayBuffer(),hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(v=>v.toString(16).padStart(2,'0')).join('');
   if(hash!==frame.sha256||b.byteLength!==w*h*d*4)throw Error('volume checksum mismatch');
-  frames.push(new Uint8Array(b));progress(frames.length/meta.frames.length);
+  frames.push(modern?packFrame(new Uint8Array(b)):new Uint8Array(b));progress(frames.length/meta.frames.length);
  }
  const textures=[0,1].map(i=>new pc.Texture(app.graphicsDevice,{name:'TV Pyro '+i,width:w,height:h*d,format:pc.PIXELFORMAT_RGBA8,mipmaps:false,minFilter:pc.FILTER_NEAREST,magFilter:pc.FILTER_NEAREST,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE}));
  const ramp=new pc.Texture(app.graphicsDevice,{name:'TV Pyro color',width:256,height:1,format:pc.PIXELFORMAT_RGBA8,mipmaps:false,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR});
  const data=ramp.lock();meta.pyroLook.colorRamp.forEach((c,i)=>{for(let j=0;j<3;j++)data[i*4+j]=Math.round(Math.min(1,c[j])*255);data[i*4+3]=255;});ramp.unlock();
  const mat=new pc.ShaderMaterial({uniqueName:'episode-tv-volume',attributes:{aPosition:pc.SEMANTIC_POSITION},vertexGLSL:vertex,fragmentGLSL:fragment});
  mat.blendType=pc.BLEND_PREMULTIPLIED;mat.cull=pc.CULLFACE_FRONT;mat.depthTest=false;mat.depthWrite=false;
- mat.setParameter('uShowcase',meta.renderProfile==='showcase-fire-v1'?1:0);
+ mat.setParameter('uModern',modern?1:0);mat.setParameter('uShowcase',modern||meta.renderProfile==='showcase-fire-v1'?1:0);
  mat.setParameter('uSpectator',0);
  // Showcase uses the native reference look with explicit display exposure to
  // preserve coloured flame detail. Frozen benchmark mapping stays unchanged.
@@ -86,7 +106,7 @@ export async function createVolume(app,base,progress=()=>{}){
    entity.setLocalScale(...lower.map((v,i)=>upper[i]-v));
  },update(fields){
    const pos=Math.min(frames.length-1,fields.sourceTime*meta.fps),a=Math.floor(pos),b=Math.min(a+1,frames.length-1);
-   [a,b].forEach((idx,i)=>{if(indices[i]!==idx){textures[i].lock().set(frames[idx]);textures[i].unlock();indices[i]=idx;}});
+   [a,b].forEach((idx,i)=>{if(indices[i]!==idx){const bytes=textures[i].lock();if(modern)unpackFrame(frames[idx],bytes);else bytes.set(frames[idx]);textures[i].unlock();indices[i]=idx;}});
    mat.setParameter('uA',textures[0]);mat.setParameter('uB',textures[1]);mat.setParameter('uMix',pos-a);
    mat.setParameter('uSmoke',fields.smoke);mat.setParameter('uFlame',fields.flame);mat.setParameter('uSmokeColor',fields.smokeColor??[.18,.19,.20]);mat.setParameter('uResolution',[app.graphicsDevice.width,app.graphicsDevice.height]);
    entity.enabled=fields.smoke>1e-4||fields.flame>1e-4;

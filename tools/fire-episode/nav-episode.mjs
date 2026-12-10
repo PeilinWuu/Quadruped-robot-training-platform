@@ -5,6 +5,7 @@ import {WAYPOINTS} from './episode-v1.mjs';
 
 export class NavEpisode extends OodEpisode{
  // The existing kitchen spawn is the only authored pose. No waypoints are used for paths.
+ get startPosition(){return this.ood.scene==='modern-apartment'?[10.7,.25]:super.startPosition;}
  get kitchen(){return true;}
  step(){
   super.step();
@@ -43,13 +44,15 @@ export class NavEpisode extends OodEpisode{
   this.nav.fireAnchor=[...anchor];this.cameraTarget=id;
  }
 }
-export function createNavEpisode(runId){
- const {seed,config}=getOodCase('NAV01'),mapper=new OnlineDepthMapper({origin:WAYPOINTS.kitchen});
- mapper.footprint(WAYPOINTS.kitchen);
+export function createNavEpisode(runId,caseId='NAV01'){
+ if(!['NAV01','NAV02'].includes(caseId))throw Error('unknown navigation scene');
+ const {seed,config}=getOodCase(caseId),modern=caseId==='NAV02',origin=modern?[10.7,.25]:WAYPOINTS.kitchen;
+ const mapper=new OnlineDepthMapper({origin,...(modern?{size:1024,floorRange:[-.14,.08]}:{})});
+ mapper.footprint(origin);
  return new NavEpisode(mapper,{sourceSha256:mapper.data.sourceSha256,targets:{},cells:[],cameraHeight:.5},config,seed,runId);
 }
 export function replayNav(log){
- const e=createNavEpisode(log.runId);
+ const e=createNavEpisode(log.runId,log.config?.ood?.scene==='modern-apartment'?'NAV02':'NAV01');
  for(const event of log.events){
   if(!['nav-scan','nav-handoff','command','decision-delay','observe','task-cancelled'].includes(event.type))continue;
   while(e.tick<event.tick&&!e.done)e.step();

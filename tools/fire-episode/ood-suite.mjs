@@ -30,6 +30,9 @@ const CASES = {
 export const OOD_CASES = Object.keys(CASES);
 CASES.NAV01={label:'NAV01 · 无先验地图 MLLM 自主导航灭火（厨房→客厅）',seed:698221,
  config:{...structuredClone(CASES.DEMO01.config),speed:.85}};
+CASES.NAV02={label:'NAV02 · 现代精装公寓跨房灭火',seed:720642,
+ config:{...structuredClone(CASES.DEMO01.config),duration:180,speed:.65,
+  ood:{...CASES.DEMO01.config.ood,scene:'modern-apartment',sourcePosition:[-3.974586804707845,.3435351053873698,3.683008829752604]}}};
 export function getOodCase(id) {
  if(!Object.hasOwn(CASES,id)) throw Error('unknown OOD case');
  return {id,split:'ood',...structuredClone(CASES[id])};
@@ -78,6 +81,11 @@ export class OodEpisode extends CandidateEpisode {
   const age=this.extinguishedAt===null?0:this.time-this.extinguishedAt;
   const flame=on&&this.extinguishedAt===null?1:0;
   // DEMO01-only visual response. Environment rendering/scoring stays outside policy inputs.
+  if(this.ood.scene==='modern-apartment'){
+   const suppression=Math.min(1,this.dose/4);
+   return {flame:flame*(1-.90*suppression),smoke:on?(flame?1-.65*suppression:Math.exp(-age/this.config.smokeDecay)):0,
+    sourceTime:Math.max(0,(this.extinguishedAt??this.time)-this.sourceOnset),smokeColor:[.18,.19,.20]};
+  }
   if(this.ood.scene==='living-room-showcase')return {
    flame:flame*(1-.9*Math.min(1,this.dose/4)),smoke:on?(flame?1:Math.exp(-age/this.config.smokeDecay)):0,
    smokeColor:flame?[.18,.19,.20]:[.66,.69,.71],

@@ -47,7 +47,7 @@ export async function exploreFromAlarm({episode,alarm,acquire,decide,act,notify,
   else{
    const hit=scanHit(views.get(a.view).scan,a.point);
    if(!hit.hit)record.receipt='depth-out-of-range';
-   else if(Math.abs(hit.position[1])>.07)record.receipt='not-floor';
+   else if((views.get(a.view).scan.floorRange?hit.position[1]<views.get(a.view).scan.floorRange[0]||hit.position[1]>views.get(a.view).scan.floorRange[1]:Math.abs(hit.position[1])>.07))record.receipt='not-floor';
    else record.receipt=(await act({type:'nav-checkpoint',to:[hit.position[0],hit.position[2]]})).reason;
   }
   record.to=[...episode.robot];history.push({receipt:record.receipt,view:a.view,point:a.point});notify(record.receipt);

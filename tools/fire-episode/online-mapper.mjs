@@ -4,10 +4,10 @@ import {cameraRay} from './visual-geometry.mjs';
 export const UNKNOWN=-1, FREE=0, OCCUPIED=1;
 export const VIEWS=['front','right','back','left'];
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-export function viewPose(robot,heading,view){
+export function viewPose(robot,heading,view,groundY=0){
  const angle=heading-VIEWS.indexOf(view)*Math.PI/2;
- const position=[robot[0],.5,robot[1]];
- return {position,target:[position[0]+Math.cos(angle),.46,position[2]-Math.sin(angle)]};
+ const position=[robot[0],groundY+.5,robot[1]];
+ return {position,target:[position[0]+Math.cos(angle),groundY+.46,position[2]-Math.sin(angle)]};
 }
 
 // Range along each normalized camera ray in metres. A value at maxRange is a miss.
@@ -30,9 +30,10 @@ export function scanHit(scan,uv){
 }
 
 // Local floor pixel snap: avoids wasting a full MLLM turn when a valid floor click grazes a jamb/baseboard.
+export function floorHit(y,range=[-.08,.08]){return Number.isFinite(y)&&y>=range[0]&&y<=range[1];}
 export function snapFloorPixel(scan,uv,{maxHeight=.08,radiusFrac=.045}={}){
  const direct=scanHit(scan,uv);
- if(direct.hit&&Math.abs(direct.position[1])<=maxHeight)return {...direct,snapped:false,uv:[...uv]};
+ if(direct.hit&&floorHit(direct.position[1],scan.floorRange??[-maxHeight,maxHeight]))return {...direct,snapped:false,uv:[...uv]};
  const rx=Math.max(1,Math.ceil(scan.width*radiusFrac)),ry=Math.max(1,Math.ceil(scan.height*radiusFrac));
  let best=null,bestD2=Infinity;
  for(let dy=-ry;dy<=ry;dy++)for(let dx=-rx;dx<=rx;dx++){
@@ -41,7 +42,7 @@ export function snapFloorPixel(scan,uv,{maxHeight=.08,radiusFrac=.045}={}){
   if(u<0||u>1||v<0||v>1)continue;
   const d2=dx*dx+dy*dy;if(d2>=bestD2)continue;
   const h=scanHit(scan,[u,v]);
-  if(h.hit&&Math.abs(h.position[1])<=maxHeight){bestD2=d2;best={...h,snapped:true,uv:[u,v]};}
+  if(h.hit&&floorHit(h.position[1],scan.floorRange??[-maxHeight,maxHeight])){bestD2=d2;best={...h,snapped:true,uv:[u,v]};}
  }
  return best??{...direct,snapped:false,uv:[...uv]};
 }
@@ -58,7 +59,7 @@ export function inspectPixel({rgbPixels,thermalPixels,depthScan,uv,width,height}
   if(rgbPixels&&rgbPixels[i]>140&&rgbPixels[i]>rgbPixels[i+1]*1.12&&rgbPixels[i+1]>rgbPixels[i+2]*1.15)localWarmPixels++;
  }
  return {hit:h.hit,distance:h.hit?Number(h.distance.toFixed(2)):null,position:h.hit?h.position.map(v=>Number(v.toFixed(2))):null,
-  isFloor:Boolean(h.hit&&Math.abs(h.position[1])<=.08),localHotPixels,localWarmPixels};
+  isFloor:Boolean(h.hit&&floorHit(h.position[1],depthScan.floorRange)),localHotPixels,localWarmPixels};
 }
 
 export function detectAndMapFire({rgbPixels,thermalPixels,depthScan,width,height}){
@@ -86,8 +87,9 @@ export function detectAndMapFire({rgbPixels,thermalPixels,depthScan,width,height
 }
 
 export class OnlineDepthMapper extends Navigation {
- constructor({origin=[0,0],size=512,cell=.04,robotRadius=.22}={}){
+ constructor({origin=[0,0],size=512,cell=.04,robotRadius=.22,floorRange}={}){
   super({lower:origin.map(v=>v-size*cell/2),width:size,height:size,cell,sourceSha256:'online-depth-v1',blocked:new Uint8Array(size*size).fill(1)});
+  this.floorRange=floorRange;
   this.grid=new Int8Array(size*size).fill(UNKNOWN);this.robotRadius=robotRadius;this.fireAnchor=null;
   this.observedVoxels=new Set();this.trail=[];this.survivors=[];
  }
@@ -137,13 +139,13 @@ export class OnlineDepthMapper extends Navigation {
    const {position:p,hit}=scanHit(scan,uv),n=Math.ceil(scan.depth[i]/(cell*.8));
    for(let k=0;k<n;k++){
     const t=k/n,y=o[1]+(p[1]-o[1])*t;
-    if(y<0||y>.85)continue;
+    if(y<(this.floorRange?.[0]??0)||y>.85)continue;
     const x=o[0]+(p[0]-o[0])*t,z=o[2]+(p[2]-o[2])*t;
     if(k%3===0)this.observedVoxels.add(this.voxel([x,y,z]));
     const j=this.index([x,z]);if(j>=0&&this.grid[j]===UNKNOWN&&y<=.65)this.grid[j]=FREE;
    }
    const j=this.index([p[0],p[2]]);
-   if(hit&&j>=0&&p[1]>=.06&&p[1]<=.65)obstacles.add(j);
+   if(hit&&j>=0&&(this.floorRange?p[1]>this.floorRange[1]:p[1]>=.06)&&p[1]<=.65)obstacles.add(j);
   }
   for(const i of obstacles)this.grid[i]=OCCUPIED;
   this.footprint([o[0],o[2]]);this.recordTrail([o[0],o[2]]);this.rebuild();
