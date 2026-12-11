@@ -47,13 +47,13 @@ let displayFrames=0,displayInterval=0;
 const robotFloor=()=>modern?groundHeight(depthGeometry,episode.robot):0;
 const showcaseMode=new URLSearchParams(location.search).get('showcase')==='1';
 if(showcaseMode){document.body.classList.add('showcase-mode');if($('showcase-hud'))$('showcase-hud').hidden=false;}
-let scanPose=null,lastHudSubtitle='点击右上角「运行演示」，观看机器狗在无先验地图下自主走出厨房、定位并扑灭客厅沙发火情',lastHudTag='FIRE-RUA';
+let scanPose=null,lastHudSubtitle='待机巡检中 · 点击右上角「运行演示」启动零先验地图自主消防响应',lastHudTag='FIRE-RUA';
 function setHudSubtitle(tag,text){
  lastHudTag=tag;lastHudSubtitle=text;
  if($('hud-sub-tag'))$('hud-sub-tag').textContent=tag;
  if($('hud-sub-text'))$('hud-sub-text').textContent=text;
 }
-if(modern)setHudSubtitle('FIRE-RUA','从卧室出发，依靠机载观测探索公寓并处置客厅火情。');
+if(showcaseMode)setHudSubtitle('FIRE-RUA',lastHudSubtitle);
 function drawOnlineMap(){
  const image=episode.nav.renderLocalMapImage(episode.robot,episode.heading);
  const node=$('nav-map');node.width=image.width;node.height=image.height;
