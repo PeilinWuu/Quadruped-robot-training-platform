@@ -34,7 +34,7 @@ import {createVolume} from './volume.mjs';
 import {createSprayVolume} from './spray-volume.mjs';
 import {createExtinguisherRig} from './extinguisher-rig.mjs';
 import {createFireAmbience} from './cinematic-director.mjs';
-import {createGasVolume} from '../../outputs/home_flat_model_v04/flame-volume.mjs';
+import {createGasVolume} from './gas-volume.mjs';
 import {Go2MeshRig} from '../../src/features/gaussian-viewer/robot/Go2MeshRig.ts';
 import {Go2VisualAssetCache} from '../../src/features/gaussian-viewer/robot/Go2VisualAssetCache.ts';
 import {GO2_JOINT_NAMES} from '../../src/features/gaussian-viewer/robot/go2RigDefinition.ts';

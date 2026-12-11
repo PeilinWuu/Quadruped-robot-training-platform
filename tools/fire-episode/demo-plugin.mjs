@@ -29,7 +29,7 @@ sourceNames.unshift('local-policy.mjs','local-policy-protocol.mjs','local-policy
 sourceNames.push('commander-prompt.txt','commander-gateway.mjs','ood-suite.mjs','demo-providers.json','rgb-sentinel.mjs');
 sourceNames.push('online-mapper.mjs','nav-episode.mjs','nav-explorer.mjs','nav-commander-gateway.mjs','nav-commander-prompt.txt','nav-commander-compact-prompt.txt','cinematic-director.mjs','rua-agent-gateway.mjs','rua-agent-loop.mjs','rua-agent-prompt.txt');
 sourceNames.push('nav02-render.mjs','nav02-state.mjs');
-sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json');
+sourceNames.push('spray-volume.mjs','extinguisher-rig.mjs','showcase-volume-contract.mjs','showcase/demo-layout.json','gas-volume.mjs');
 let depthGeometryCache;
 function loadDepthGeometry(){
  if(!depthGeometryCache){const bytes=fs.readFileSync(path.join(out,'visual-geometry.bin')),meta=JSON.parse(fs.readFileSync(path.join(out,'visual-geometry.json')));if(hash(bytes)!==meta.sha256)throw Error('visual geometry checksum mismatch');depthGeometryCache=new VisualGeometry(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),meta);}
@@ -294,5 +294,5 @@ export function fireDemoPlugin(options){
   return {name:'fire-episode-app-demo',configResolved(config){if(config.command==='build')buildOut=config.build.outDir;},
     configureServer(server){const middleware=demoMiddleware(options);server.middlewares.use(middleware);server.httpServer?.once('close',()=>middleware.close());},
     configurePreviewServer(server){const middleware=demoMiddleware();server.middlewares.use(middleware);server.httpServer?.once('close',()=>middleware.close());},
-    closeBundle(){if(!buildOut)return;for(const [url,source]of assets()){const target=path.resolve(root,buildOut,url.slice(1));fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(source,target);}}};
+    closeBundle(){if(!buildOut)return;for(const [url,source]of assets()){if(!fs.existsSync(source))continue;const target=path.resolve(root,buildOut,url.slice(1));fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(source,target);}}};
 }
