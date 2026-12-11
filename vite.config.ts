@@ -6,7 +6,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fireDemoPlugin } from './tools/fire-episode/demo-plugin.mjs'
 
-const PRODUCTION_PUBLIC_ASSETS = ['favicon.svg', 'icons.svg'] as const
+const PRODUCTION_PUBLIC_ASSETS = ['favicon.svg', 'icons.svg', 'assets/fire-rua-hero-title.gif'] as const
 const PRODUCTION_ROBOT_MOTION_ASSETS = [
   'robot-motion/solo8_walk/metadata.json',
   'robot-motion/solo8_walk/frames.bin',
@@ -14,11 +14,13 @@ const PRODUCTION_ROBOT_MOTION_ASSETS = [
   'robot-motion/solo8_walk/LICENSE.txt',
 ] as const
 const PRODUCTION_GROUND_COLLISION_ASSETS = [
-  'mesh-collision/office_01-v5/metadata.json',
-  'mesh-collision/office_01-v5/collider.bin',
   'ground-collision/office_01/metadata.json',
   'ground-collision/office_01/floor_height.bin',
   'ground-collision/office_01/valid_mask.bin',
+] as const
+const OPTIONAL_MESH_COLLISION_ASSETS = [
+  'mesh-collision/office_01-v5/metadata.json',
+  'mesh-collision/office_01-v5/collider.bin',
 ] as const
 const GO2_LOCK_PATH = 'src/features/gaussian-viewer/robot/go2Visuals.lock.json'
 function developmentFirePlaybackAssets(prefix: string, root: string): Plugin {
@@ -61,9 +63,11 @@ function productionPublicAssets(sceneDataRoot: string, bundleFirePlayback: boole
     },
     async closeBundle() {
       await mkdir(output, { recursive: true })
-      await Promise.all(PRODUCTION_PUBLIC_ASSETS.map((asset) => (
-        copyFile(resolve(root, 'public', asset), resolve(output, asset))
-      )))
+      await Promise.all(PRODUCTION_PUBLIC_ASSETS.map(async (asset) => {
+        const target = resolve(output, asset)
+        await mkdir(resolve(target, '..'), { recursive: true })
+        await copyFile(resolve(root, 'public', asset), target)
+      }))
       await Promise.all(PRODUCTION_ROBOT_MOTION_ASSETS.map(async (asset) => {
         const input = resolve(root, 'public', asset)
         const target = resolve(output, asset)
@@ -77,6 +81,19 @@ function productionPublicAssets(sceneDataRoot: string, bundleFirePlayback: boole
         const target = resolve(output, asset)
         const info = await lstat(input)
         if (!info.isFile() || info.isSymbolicLink()) throw new Error('Unsafe ground collision production asset')
+        await mkdir(resolve(target, '..'), { recursive: true })
+        await copyFile(input, target)
+      }))
+      await Promise.all(OPTIONAL_MESH_COLLISION_ASSETS.map(async (asset) => {
+        const input = resolve(root, 'public', asset)
+        const target = resolve(output, asset)
+        let info
+        try {
+          info = await lstat(input)
+        } catch {
+          return
+        }
+        if (!info.isFile() || info.isSymbolicLink()) throw new Error('Unsafe mesh collision production asset')
         await mkdir(resolve(target, '..'), { recursive: true })
         await copyFile(input, target)
       }))
