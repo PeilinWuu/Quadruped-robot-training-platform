@@ -38,10 +38,12 @@ function loadDepthGeometry(){
 function assets(){
   const map=new Map([['/fire-demo-data/candidate-geometry.json',path.join(out,'candidate-geometry.json')],['/fire-demo-data/navigation.json',path.join(root,'outputs/fire_episode_v1/navigation.json')],
     ['/fire-demo-apartment/Qiju80_Flat_v04.glb',path.join(root,'outputs/home_flat_model_v04/Qiju80_Flat_v04.glb')]]);
-  const volume=path.join(root,'outputs/fire_episode_v1/volume');
-  const meta=JSON.parse(fs.readFileSync(path.join(volume,'metadata.json'),'utf8'));
-  for(const name of ['metadata.json',...meta.frames.map(f=>f.file)]){
-    if(path.basename(name)!==name)throw Error('unsafe volume asset');map.set('/fire-demo-data/volume/'+name,path.join(volume,name));
+  const volume=path.join(root,'outputs/fire_episode_v1/volume'),volumeMeta=path.join(volume,'metadata.json');
+  if(fs.existsSync(volumeMeta)){
+    const meta=JSON.parse(fs.readFileSync(volumeMeta,'utf8'));
+    for(const name of ['metadata.json',...meta.frames.map(f=>f.file)]){
+      if(path.basename(name)!==name)throw Error('unsafe volume asset');map.set('/fire-demo-data/volume/'+name,path.join(volume,name));
+    }
   }
   for(const name of ['visual-geometry.bin','visual-geometry.json'])map.set('/fire-demo-data/'+name,path.join(out,name));
   // Explicit metadata allowlist; never expose arbitrary files beneath outputs/.
